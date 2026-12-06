@@ -201,14 +201,25 @@ def test_trackball_dominance_filter():
     assert g.node_tab == 0
 
 
-def test_browser_left_goes_back():
+def test_browser_left_pages_up_and_never_goes_back():
+    # Issue #21: trackball left must not go back or exit the browser; Backspace
+    # is the back button, and left/right page up/down (or select links on a
+    # multi-link row).
     g, _ = _mkui()
     backs = []
     g.on_browse_back = lambda: backs.append(1) or True
-    lines, links = micron.render(PAGE, 40)
+    lines, links = micron.render("\n".join("row %d" % i for i in range(40)), 40)
     g.show_page("n", "/p", lines, links)
+    g._irq_right = 1
+    g.handle_trackball()
+    assert g.browser_scroll == ui.BODY_ROWS - 2
     g._irq_left = 1
     g.handle_trackball()
+    assert backs == []
+    assert g.state == ui.STATE_BROWSER
+    assert g.browser_scroll == 0
+    # Backspace is what goes back
+    g.handle_key(b"\x08")
     assert backs == [1]
     assert g.state == ui.STATE_BROWSER  # back() True -> stays in browser
 

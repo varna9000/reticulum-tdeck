@@ -276,7 +276,7 @@ The device starts on the node list screen with four tabs: **MSG** (LXMF chat pee
 
 | Action | Input |
 |---|---|
-| Switch MSG/NET/RNSH/RRC tab | Trackball left/right (or `b`) |
+| Switch MSG/NET/RNSH/RRC tab | Space, `b`, `1`–`4`, or deliberate trackball left/right |
 | Select peer/node | Trackball up/down (or `e`/`x`) |
 | Open chat / node page / shell (on the first row: open Lookup) | Trackball click (or Enter) |
 | Favorite/Unfavorite selected peer/node (nothing on the first row) | Press `f` |
@@ -312,8 +312,8 @@ Clicking a node on the NET tab opens its `/page/index.mu` over an encrypted Reti
 | Jump to top / bottom | `g` / `G` |
 | Next / previous link | `n` / `p` |
 | Follow link on cursor row | Trackball click (or Enter) |
-| Page down | Trackball right |
-| Back (exit at first page) | Trackball left or Backspace |
+| Select link on multi-link row / page up & down | Trackball left/right |
+| Back (exit at first page) | Backspace |
 | Reload page (keeps scroll) | Press `r` |
 | Exit to node list | Esc |
 
@@ -423,7 +423,7 @@ An unconfirmed message is sent again and its route looked up again before it fai
 
 Highlighting a message with the trackball shows its timestamp in the bottom bar (once mesh time is synced).
 
-Setup additionally offers a **keyboard backlight** toggle (persisted across boots). It requires keyboard MCU firmware from 2024-12-25 or newer — older shipped keyboards ignore the I2C command (flash [`T-Keyboard_Keyboard_ESP32C3_250620.bin`](https://github.com/Xinyuan-LilyGO/T-Deck/tree/master/firmware) via the internal 6-pin header to enable it); the keyboard-local Alt+B shortcut works regardless. shows the node's own LXMF address, and has a live **Radio / Mesh stats** page (RSSI/SNR, TX/RX counters, CRC errors, listen-before-talk stats, path/identity table sizes).
+In Setup (on trackball devices), scrolling never changes values by accident: click (or press Enter) on an adjustable option (Volume, Sleep, Wake, Time zone, or LoRa BW/SF/CR/TX) to enter edit mode (`<value>`), roll to pick a value, click/Enter to accept or Backspace to cancel. Setup additionally offers a **keyboard backlight** toggle (persisted across boots). It requires keyboard MCU firmware from 2024-12-25 or newer — older shipped keyboards ignore the I2C command (flash [`T-Keyboard_Keyboard_ESP32C3_250620.bin`](https://github.com/Xinyuan-LilyGO/T-Deck/tree/master/firmware) via the internal 6-pin header to enable it); the keyboard-local Alt+B shortcut works regardless. shows the node's own LXMF address, and has a live **Radio / Mesh stats** page (RSSI/SNR, TX/RX counters, CRC errors, listen-before-talk stats, path/identity table sizes).
 
 ### Image Viewing
 

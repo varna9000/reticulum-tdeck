@@ -180,13 +180,28 @@ MAX_PEERS = 64
 MAX_HISTORY = 30  # per peer
 MAX_CACHED_IMAGES = 3  # max JPEG payloads kept in RAM
 
-# Trackball debounce (horizontal slower: tab switches, not scrolling)
-# Vertical debounce filters contact bounce only (~ms-scale); 80ms here made
-# fast rolls drop most of their detents — with draws now ~100ms and steps
-# coalescing into the next frame, 30ms tracks the ball instead of eating it.
-# Horizontal stays high: tab switches should be deliberate.
-_TB_DEBOUNCE_MS = 30
-_TB_H_DEBOUNCE_MS = 150
+# Trackball filtering (T-Deck v1 Hall-effect ball; Pro uses nav_event() instead).
+# The ball rolls freely with no mechanical detents, and its Hall sensors can
+# emit single stray pulses at rest, during a click press, or on the cross-axis
+# during a vertical roll:
+#   - Vertical: require _TB_V_THRESHOLD pulses within _TB_V_WINDOW_MS per step
+#     (absorbs single stray/click-nudge pulses and tames hyper-sensitivity).
+#   - Horizontal: require _TB_H_THRESHOLD pulses within _TB_H_WINDOW_MS, lock
+#     out horizontal for _TB_V_LOCKOUT_MS after any vertical step, and enforce
+#     _TB_H_COOLDOWN_MS after emitting a horizontal event so one deliberate
+#     roll never overshoots by two tabs/pages.
+#   - Click: suppress ball movement while the button is held down and for
+#     _TB_CLICK_SETTLE_MS after release so pressing the ball doesn't shift the
+#     row right before/after the click.
+_TB_DEBOUNCE_MS = 25          # min gap between vertical pulses (contact/Hall bounce)
+_TB_V_THRESHOLD = 2           # vertical pulses per scroll step
+_TB_V_WINDOW_MS = 400         # max gap between vertical pulses in one step
+_TB_H_PULSE_MS = 25           # min gap between horizontal pulses
+_TB_H_THRESHOLD = 4           # horizontal pulses per deliberate L/R gesture
+_TB_H_WINDOW_MS = 500         # max gap between horizontal pulses in one gesture
+_TB_H_COOLDOWN_MS = 350       # min gap between emitted L/R events
+_TB_V_LOCKOUT_MS = 300        # ignore H pulses this long after a V step
+_TB_CLICK_SETTLE_MS = 150     # ignore ball roll this long after a click release
 # Trackball click held at least this long toggles the device lock
 _TB_LONG_PRESS_MS = 700
 
@@ -857,7 +872,8 @@ class UI:
         self.browser_status = None  # transient status/error footer text
         self._browser_can_back = False
         self._page_gen = 0        # bumped per page; keys the row cache
-        self._browser_link_rows = {}  # visible row -> link index
+        self._browser_link_rows = {}  # visible row -> selected link index
+        self._browser_link_sub = 0    # selected link index within a multi-link row
 
         # Inline page images (colour TFT only). link_idx -> state dict;
         # doc_row -> (link_idx, subrow). Populated by _expand_image_blocks().
@@ -900,12 +916,22 @@ class UI:
         self._irq_long_click = 0
         self._irq_left = 0
         self._irq_right = 0
-        # ISR debounce timestamps (ticks_ms is ISR-safe)
+        # ISR debounce/filter state (ticks_ms is ISR-safe; ints only, no allocs)
         self._irq_last_scroll = 0
         self._irq_last_click = 0
         self._irq_last_h = 0
         self._irq_press_ms = 0  # falling edge of the click currently held
         self._irq_pressed = 0   # 1 between a press and its release
+        self._irq_v_dir = 0     # +1 up, -1 down, 0 none
+        self._irq_v_count = 0
+        self._irq_v_fire_ms = 0
+        self._irq_v_fired = 0
+        self._irq_h_dir = 0     # -1 left, +1 right, 0 none
+        self._irq_h_count = 0
+        self._irq_h_fire_ms = 0
+        self._irq_h_fired = 0
+        self._irq_click_ms = 0
+        self._irq_click_settle = 0
 
         # Trackball pins, and the hardware interrupts that feed the counters
         # above. Boards without a trackball pass trackball=False and drive the
@@ -939,6 +965,8 @@ class UI:
         # Settings state
         self._settings_page = _SET_MAIN
         self._settings_idx = 0
+        self._settings_editing = False   # inline option edit mode (trackball v1)
+        self._settings_edit_orig = None  # original value saved for cancel
         self._backbone = "off"       # the WiFi row's one state (power.backbone_state), set by the node
         self._setup_armed = -1       # Setup row whose first Enter/tap armed a teardown (-1: none)
         self._setup_armed_ms = 0     # when; the arm expires after SETUP_ARM_MS
@@ -1856,21 +1884,36 @@ class UI:
                     self._draw_image_row(li, subrow, y)   # defined in Task 8
                     continue
                 spans = visible[i]
-                for s in spans:
-                    if s[4] is not None:
-                        self._browser_link_rows[i] = s[4]
-                        break
+                row_links = self._browser_row_links(d)
                 hl = (i == self.browser_cursor)
-                ck = str(self._page_gen) + ":" + str(self.browser_scroll + i) + (":h" if hl else "")
+                sel_li = None
+                if row_links:
+                    if hl:
+                        if self._browser_link_sub >= len(row_links):
+                            self._browser_link_sub = len(row_links) - 1
+                        sel_li = row_links[self._browser_link_sub]
+                        self._browser_link_rows[i] = sel_li
+                    else:
+                        self._browser_link_rows[i] = row_links[0]
+                ck = (str(self._page_gen) + ":" + str(d)
+                      + ((":h" + (str(sel_li) if sel_li is not None else "")) if hl else ""))
                 if self._cache[ci] == ck:
                     continue
                 self._cache[ci] = ck
                 row_bg = self.SEL_BG if hl else self.BG_DARK
                 self.tft.text(self.font, _pad(""), 0, y, self.NEON_CYAN, row_bg)
+                multi = hl and len(row_links) > 1
                 for col, text, fg, bg, link in spans:
                     # span bg wins (e.g. h1 bar); default bg follows highlight
                     bg_use = row_bg if bg == self.BG_DARK else bg
-                    self.tft.text(self.font, self._tb(text), col * CHAR_W, y, fg, bg_use)
+                    fg_use = fg
+                    if multi and link == sel_li:
+                        if self._mono:
+                            fg_use = self.WHITE
+                            bg_use = self.BG_DARK
+                        else:
+                            fg_use = self.YELLOW
+                    self.tft.text(self.font, self._tb(text), col * CHAR_W, y, fg_use, bg_use)
                 # Cursor accent bar (magenta on link rows, dim otherwise)
                 if hl:
                     ac = self.NEON_MAG if i in self._browser_link_rows else self.DIM_CYAN
@@ -2689,13 +2732,19 @@ class UI:
         elif key == b's' or key == b'S':
             self._settings_page = _SET_MAIN
             self._settings_idx = 0
+            self._settings_editing = False
+            self._settings_edit_orig = None
             self.state = STATE_SETTINGS
             self._state_change_ms = time.ticks_ms()
             self.dirty = True
             return True
-        elif key == b'b' or key == b'B':
-            # keyboard fallback for trackball left/right tab switch
+        elif ch == 0x20 or key == b'b' or key == b'B':
+            # Space / b cycles MSG -> NET -> SSH -> RRC tabs
             self._switch_tab((self.node_tab + 1) % N_TABS)
+            return True
+        elif 0x31 <= ch <= 0x34:
+            # 1-4 jump directly to MSG / NET / SSH / RRC tabs
+            self._switch_tab(ch - 0x31)
             return True
         elif key in (b'm', b'M', b'l', b'L'):   # L(ookup): the Pro toolbar's label
             self._find_open()
@@ -3484,6 +3533,7 @@ class UI:
         else:
             self.browser_scroll = 0
             self.browser_cursor = -1
+            self._browser_link_sub = 0
         self._browser_link_rows = {}
         self._page_gen += 1
         if self.state != STATE_BROWSER:
@@ -3501,6 +3551,7 @@ class UI:
         self.browser_status = None
         self.browser_lines = []
         self.browser_links = []
+        self._browser_link_sub = 0
         self.node_tab = 1
         self.state = STATE_NODES
         self._state_change_ms = time.ticks_ms()
@@ -3516,11 +3567,32 @@ class UI:
         if not went:
             self._browser_exit()
 
+    def _browser_row_links(self, doc_idx):
+        """Ordered list of distinct link indices on document row doc_idx."""
+        if doc_idx < 0 or doc_idx >= len(self.browser_lines):
+            return []
+        out = []
+        for s in self.browser_lines[doc_idx]:
+            if s[4] is not None and (not out or out[-1] != s[4]):
+                out.append(s[4])
+        return out
+
+    def _browser_cursor_links(self):
+        """Distinct link indices on the current cursor row, or []."""
+        if self.browser_cursor < 0:
+            return []
+        return self._browser_row_links(self.browser_scroll + self.browser_cursor)
+
     def _browser_follow_cursor(self):
-        """Open the first link on the cursor row."""
+        """Open the selected link on the cursor row."""
         if self.browser_cursor < 0:
             return
-        li = self._browser_link_rows.get(self.browser_cursor)
+        links = self._browser_cursor_links()
+        if links:
+            sub = min(self._browser_link_sub, len(links) - 1)
+            li = links[sub]
+        else:
+            li = self._browser_link_rows.get(self.browser_cursor)
         if li is None or li >= len(self.browser_links):
             return
         if self.on_browse_follow:
@@ -3535,9 +3607,15 @@ class UI:
         return False
 
     def _jump_next_link(self):
-        """Move the cursor to the next document row containing a link."""
+        """Move the cursor to the next link (stepping across multi-link rows)."""
         _rows = BODY_ROWS - 1
         lines = self.browser_lines
+        if self.browser_cursor >= 0:
+            cur_links = self._browser_cursor_links()
+            if self._browser_link_sub + 1 < len(cur_links):
+                self._browser_link_sub += 1
+                self.dirty = True
+                return
         cur = self.browser_cursor if self.browser_cursor >= 0 else -1
         start = self.browser_scroll + cur + 1
         for idx in range(start, len(lines)):
@@ -3545,21 +3623,30 @@ class UI:
                 if idx < self.browser_scroll or idx >= self.browser_scroll + _rows:
                     self.browser_scroll = max(0, min(idx, len(lines) - _rows))
                 self.browser_cursor = idx - self.browser_scroll
+                self._browser_link_sub = 0
                 self.dirty = True
                 return
         self.dirty = True
 
     def _jump_prev_link(self):
-        """Move the cursor to the previous document row containing a link."""
+        """Move the cursor to the previous link (stepping across multi-link rows)."""
         _rows = BODY_ROWS - 1
         lines = self.browser_lines
+        if self.browser_cursor >= 0:
+            cur_links = self._browser_cursor_links()
+            if cur_links and self._browser_link_sub > 0:
+                self._browser_link_sub -= 1
+                self.dirty = True
+                return
         cur = self.browser_cursor if self.browser_cursor >= 0 else 0
         start = self.browser_scroll + cur - 1
         for idx in range(min(start, len(lines) - 1), -1, -1):
-            if self._row_has_link(idx):
+            row_links = self._browser_row_links(idx)
+            if row_links:
                 if idx < self.browser_scroll or idx >= self.browser_scroll + _rows:
                     self.browser_scroll = max(0, min(idx, len(lines) - _rows))
                 self.browser_cursor = idx - self.browser_scroll
+                self._browser_link_sub = len(row_links) - 1
                 self.dirty = True
                 return
         self.dirty = True
@@ -3571,6 +3658,7 @@ class UI:
         self.browser_scroll = max(0, min(self.browser_scroll + delta, max_scroll))
         if self.browser_cursor >= _rows:
             self.browser_cursor = _rows - 1
+        self._browser_link_sub = 0
         self.dirty = True
 
     def _browser_goto(self, top):
@@ -3578,6 +3666,7 @@ class UI:
         _rows = BODY_ROWS - 1
         self.browser_scroll = 0 if top else max(0, len(self.browser_lines) - _rows)
         self.browser_cursor = -1
+        self._browser_link_sub = 0
         self.dirty = True
 
     def _handle_key_browser(self, ch, key):
@@ -4028,6 +4117,14 @@ class UI:
         return True
 
     def _handle_key_settings(self, ch, key):
+        if self._settings_editing:
+            if ch == 0x0D:
+                self._settings_edit_accept()
+                return True
+            if ch == 0x08 or ch == 0x1B:
+                self._settings_edit_cancel()
+                return True
+            return True
         if self._settings_page == _SET_MAIN:
             armed = self._setup_armed
             if armed != -1 and time.ticks_diff(time.ticks_ms(), self._setup_armed_ms) > SETUP_ARM_MS:
@@ -4087,6 +4184,9 @@ class UI:
                     self.dirty = True
                     return True
                 elif self._settings_idx == 4:  # Volume
+                    if self._has_trackball:
+                        self._settings_edit_begin()
+                        return True
                     self._volume = (self._volume + 1) % 11  # cycle 0-10
                     if self.on_volume:
                         self.on_volume(self._volume)
@@ -4108,12 +4208,18 @@ class UI:
                     self._cache = [''] * CACHE_ROWS
                     self.dirty = True
                     return True
-                elif self._settings_idx == 7:  # Sleep timeout cycle
+                elif self._settings_idx == 7:  # Sleep timeout
+                    if self._has_trackball:
+                        self._settings_edit_begin()
+                        return True
                     self._cycle_timeout(1)
                     self._cache = [''] * CACHE_ROWS
                     self.dirty = True
                     return True
-                elif self._settings_idx == 8:  # Auto-wake policy cycle
+                elif self._settings_idx == 8:  # Auto-wake policy
+                    if self._has_trackball:
+                        self._settings_edit_begin()
+                        return True
                     self._cycle_wake(1)
                     self._cache = [''] * CACHE_ROWS
                     self.dirty = True
@@ -4133,6 +4239,9 @@ class UI:
                     self.dirty = True
                     return True
                 elif self._settings_idx == 11:  # Time zone
+                    if self._has_trackball:
+                        self._settings_edit_begin()
+                        return True
                     self._step_tz(1)
                     self._cache = [''] * CACHE_ROWS
                     self.dirty = True
@@ -4192,11 +4301,14 @@ class UI:
                     self._lora_applying = ""
                     self._open_text("Network name" if key == "networkname" else "Passphrase",
                                     self._lora_edit, key, _SET_LORA)
-                else:                              # BW/SF/CR/TX -> cycle forward
-                    self._lora_cycle(_LORA_FIELDS[self._lora_field], 1)
-                    self._lora_applying = ""
-                    self._cache = [''] * CACHE_ROWS
-                    self.dirty = True
+                else:                              # BW/SF/CR/TX -> edit (v1) or cycle (Pro)
+                    if self._has_trackball:
+                        self._settings_edit_begin()
+                    else:
+                        self._lora_cycle(_LORA_FIELDS[self._lora_field], 1)
+                        self._lora_applying = ""
+                        self._cache = [''] * CACHE_ROWS
+                        self.dirty = True
                 return True
         elif self._settings_page == _SET_LORA_FREQ:
             if ch == 0x1B:   # cancel, keep old freq
@@ -4498,7 +4610,14 @@ class UI:
                 line = "  " + items[idx]
                 sub = subpage[idx]
                 sel = idx == self._settings_idx
-                cache_key = ('\x01' if sel else '') + ('\x02' if sub else '') + line
+                editing = sel and self._settings_editing
+                if editing and ":" in line:
+                    colon = line.index(":") + 1
+                    val = line[colon:].lstrip()
+                    pad = line[colon:len(line) - len(val)]
+                    line = line[:colon] + pad + "<" + val + ">"
+                cache_key = (('\x01' if sel else '') + ('\x02' if sub else '')
+                             + ('\x03' if editing else '') + line)
                 if self._cache[i + 2] == cache_key:
                     continue
                 self._cache[i + 2] = cache_key
@@ -4509,7 +4628,8 @@ class UI:
                 if sel:
                     self.tft.text(self.font, self._tb(_pad(line)), 0, y, self.YELLOW, self.SEL_BG)
                     self.tft.text(self.font, self._tb(label), 0, y, self.WHITE, self.SEL_BG)
-                    self.tft.fill_rect(4, y, 3, CHAR_H, self.NEON_MAG)
+                    self.tft.fill_rect(4, y, 3, CHAR_H,
+                                       self.NEON_GREEN if editing else self.NEON_MAG)
                 else:
                     self._row(line, y, self.NEON_CYAN)
                     self.tft.text(self.font, self._tb(label), 0, y, self.DIM_CYAN, self.BG_DARK)
@@ -4636,6 +4756,8 @@ class UI:
             apply_row = ("[ Apply & Save ]", "action", _LORA_APPLY)
         rows = [("", "gap")]
         for fi, fl in enumerate(self._lora_field_lines()):
+            if self._settings_editing and fi == self._lora_field:
+                fl = fl[:7] + "<" + fl[7:] + ">"
             rows.append((fl, "text", fi))
         rows.append(("", "gap"))
         rows += self._code_rows(e, 5)
@@ -4712,12 +4834,14 @@ class UI:
                 selected = field is not None and field == sel
                 drawn = False
                 if selected:
-                    cache_key = '\x01' + line
+                    editing = self._settings_editing
+                    cache_key = ('\x03' if editing else '\x01') + line
                     if self._cache[idx] != cache_key:
                         self._cache[idx] = cache_key
                         self.tft.text(self.font, self._tb(_pad(line)), 0, y,
                                       self.YELLOW, self.SEL_BG)
-                        self.tft.fill_rect(4, y, 3, CHAR_H, self.NEON_MAG)
+                        self.tft.fill_rect(4, y, 3, CHAR_H,
+                                           self.NEON_GREEN if editing else self.NEON_MAG)
                         drawn = True
                 else:
                     if kind == "action":
@@ -4778,14 +4902,17 @@ class UI:
         self._draw_input_line(self.cmd_buf.decode())
 
     def _draw_settings_bottom_bar(self, select=True):
-        """(CLICK)select ... (BKSP)back: hotkeys in the main font and
-        capitals like the node-list footer, one-char right margin."""
+        """(CLICK)select ... (BKSP)back (or ok/cancel in inline edit mode):
+        hotkeys in the main font and capitals like the node-list footer,
+        one-char right margin."""
         self.tft.fill_rect(0, INPUT_Y, SCREEN_W, CHAR_H, self.BG_DARK)
         self._hint_zones = []
-        x = SCREEN_W - CHAR_W - len("(BKSP)back") * CHAR_W
+        left_rest = "ok" if self._settings_editing else "select"
+        right_rest = "cancel" if self._settings_editing else "back"
+        x = SCREEN_W - CHAR_W - len("(BKSP)" + right_rest) * CHAR_W
         # The select key is the ball's click where there is a ball.
-        for kx, key, rest in ((0, "CLICK" if self._has_trackball else "ENT", "select"),
-                              (x, "BKSP", "back"))[0 if select else 1:]:
+        for kx, key, rest in ((0, "CLICK" if self._has_trackball else "ENT", left_rest),
+                              (x, "BKSP", right_rest))[0 if select else 1:]:
             self.tft.text(self.font, "(", kx, INPUT_Y, self.DIM_CYAN, self.BG_DARK)
             self.tft.text(self.font, key, kx + CHAR_W, INPUT_Y, self.NEON_GREEN, self.BG_DARK)
             self.tft.text(self.font, ")" + rest, kx + (len(key) + 1) * CHAR_W, INPUT_Y,
@@ -5077,15 +5204,51 @@ class UI:
             self._irq_click += 1
 
     def _irq_handler_up(self, pin):
+        if self._irq_pressed:
+            return
         t = time.ticks_ms()
-        if time.ticks_diff(t, self._irq_last_scroll) >= _TB_DEBOUNCE_MS:
-            self._irq_last_scroll = t
+        if self._irq_click_settle:
+            if 0 <= time.ticks_diff(t, self._irq_click_ms) < _TB_CLICK_SETTLE_MS:
+                return
+            self._irq_click_settle = 0
+        dt = time.ticks_diff(t, self._irq_last_scroll)
+        if self._irq_v_dir and 0 <= dt < _TB_DEBOUNCE_MS:
+            return
+        self._irq_last_scroll = t
+        if self._irq_v_dir == 1 and 0 <= dt <= _TB_V_WINDOW_MS:
+            self._irq_v_count += 1
+        else:
+            self._irq_v_dir = 1
+            self._irq_v_count = 1
+        if self._irq_v_count >= _TB_V_THRESHOLD:
+            self._irq_v_count = 0
+            self._irq_v_fire_ms = t
+            self._irq_v_fired = 1
+            self._irq_h_count = 0
             self._irq_up += 1
 
     def _irq_handler_down(self, pin):
+        if self._irq_pressed:
+            return
         t = time.ticks_ms()
-        if time.ticks_diff(t, self._irq_last_scroll) >= _TB_DEBOUNCE_MS:
-            self._irq_last_scroll = t
+        if self._irq_click_settle:
+            if 0 <= time.ticks_diff(t, self._irq_click_ms) < _TB_CLICK_SETTLE_MS:
+                return
+            self._irq_click_settle = 0
+        dt = time.ticks_diff(t, self._irq_last_scroll)
+        if self._irq_v_dir and 0 <= dt < _TB_DEBOUNCE_MS:
+            return
+        self._irq_last_scroll = t
+        if self._irq_v_dir == -1 and 0 <= dt <= _TB_V_WINDOW_MS:
+            self._irq_v_count += 1
+        else:
+            self._irq_v_dir = -1
+            self._irq_v_count = 1
+        if self._irq_v_count >= _TB_V_THRESHOLD:
+            self._irq_v_count = 0
+            self._irq_v_fire_ms = t
+            self._irq_v_fired = 1
+            self._irq_h_count = 0
             self._irq_down += 1
 
     def _irq_handler_click(self, pin):
@@ -5097,6 +5260,10 @@ class UI:
             # carries no valid hold time — drop it rather than read it as long.
             if self._irq_pressed:
                 self._irq_pressed = 0
+                self._irq_v_count = 0
+                self._irq_h_count = 0
+                self._irq_click_ms = t
+                self._irq_click_settle = 1
                 if time.ticks_diff(t, self._irq_press_ms) >= _TB_LONG_PRESS_MS:
                     self._irq_last_click = t  # release bounce adds no click
                     self._irq_long_click += 1
@@ -5106,17 +5273,75 @@ class UI:
         else:            # falling edge: button pressed, start the hold timer
             self._irq_press_ms = t
             self._irq_pressed = 1
+            self._irq_v_count = 0
+            self._irq_h_count = 0
 
     def _irq_handler_left(self, pin):
+        if self._irq_pressed:
+            return
         t = time.ticks_ms()
-        if time.ticks_diff(t, self._irq_last_h) >= _TB_H_DEBOUNCE_MS:
-            self._irq_last_h = t
+        if self._irq_click_settle:
+            if 0 <= time.ticks_diff(t, self._irq_click_ms) < _TB_CLICK_SETTLE_MS:
+                return
+            self._irq_click_settle = 0
+        if self._irq_v_fired:
+            if 0 <= time.ticks_diff(t, self._irq_v_fire_ms) < _TB_V_LOCKOUT_MS:
+                self._irq_h_count = 0
+                return
+            self._irq_v_fired = 0
+        if self._irq_h_fired:
+            if 0 <= time.ticks_diff(t, self._irq_h_fire_ms) < _TB_H_COOLDOWN_MS:
+                self._irq_h_count = 0
+                return
+            self._irq_h_fired = 0
+        dt = time.ticks_diff(t, self._irq_last_h)
+        if self._irq_h_dir and 0 <= dt < _TB_H_PULSE_MS:
+            return
+        self._irq_last_h = t
+        if self._irq_h_dir == -1 and 0 <= dt <= _TB_H_WINDOW_MS:
+            self._irq_h_count += 1
+        else:
+            self._irq_h_dir = -1
+            self._irq_h_count = 1
+        if self._irq_h_count >= _TB_H_THRESHOLD:
+            self._irq_h_count = 0
+            self._irq_v_count = 0
+            self._irq_h_fire_ms = t
+            self._irq_h_fired = 1
             self._irq_left += 1
 
     def _irq_handler_right(self, pin):
+        if self._irq_pressed:
+            return
         t = time.ticks_ms()
-        if time.ticks_diff(t, self._irq_last_h) >= _TB_H_DEBOUNCE_MS:
-            self._irq_last_h = t
+        if self._irq_click_settle:
+            if 0 <= time.ticks_diff(t, self._irq_click_ms) < _TB_CLICK_SETTLE_MS:
+                return
+            self._irq_click_settle = 0
+        if self._irq_v_fired:
+            if 0 <= time.ticks_diff(t, self._irq_v_fire_ms) < _TB_V_LOCKOUT_MS:
+                self._irq_h_count = 0
+                return
+            self._irq_v_fired = 0
+        if self._irq_h_fired:
+            if 0 <= time.ticks_diff(t, self._irq_h_fire_ms) < _TB_H_COOLDOWN_MS:
+                self._irq_h_count = 0
+                return
+            self._irq_h_fired = 0
+        dt = time.ticks_diff(t, self._irq_last_h)
+        if self._irq_h_dir and 0 <= dt < _TB_H_PULSE_MS:
+            return
+        self._irq_last_h = t
+        if self._irq_h_dir == 1 and 0 <= dt <= _TB_H_WINDOW_MS:
+            self._irq_h_count += 1
+        else:
+            self._irq_h_dir = 1
+            self._irq_h_count = 1
+        if self._irq_h_count >= _TB_H_THRESHOLD:
+            self._irq_h_count = 0
+            self._irq_v_count = 0
+            self._irq_h_fire_ms = t
+            self._irq_h_fired = 1
             self._irq_right += 1
 
     def handle_trackball(self):
@@ -5190,13 +5415,23 @@ class UI:
             self._scroll_down()
         if left or right:
             if self.state == STATE_NODES:
-                # Cycle MSG -> NET -> SSH -> MSG (left = previous, right = next).
-                self._switch_tab((self.node_tab - 1 if left else self.node_tab + 1) % N_TABS)
+                if not self._find:
+                    # Cycle MSG -> NET -> SSH -> RRC (left = previous, right = next).
+                    self._switch_tab((self.node_tab - 1 if left else self.node_tab + 1) % N_TABS)
             elif self.state == STATE_BROWSER:
-                if left:
-                    self._browser_back()
+                # Left never goes back (Backspace is back, Esc exits).
+                # On a row with multiple links, left/right selects between
+                # them; otherwise left/right pages up/down.
+                links = self._browser_cursor_links()
+                if len(links) > 1:
+                    if left:
+                        if self._browser_link_sub > 0:
+                            self._browser_link_sub -= 1
+                    else:
+                        if self._browser_link_sub < len(links) - 1:
+                            self._browser_link_sub += 1
                 else:
-                    self._browser_page(BODY_ROWS - 2)  # right = page down
+                    self._browser_page(-(BODY_ROWS - 2) if left else (BODY_ROWS - 2))
             elif self.state == STATE_CHAT:
                 # left/right = page through chat history
                 _page = BODY_ROWS - 2
@@ -5211,7 +5446,10 @@ class UI:
                     _pg = self._shell_rows() - 1
                     self._shell_scroll(_pg if left else -_pg)
             elif self.state == STATE_SETTINGS:
-                self._settings_adjust(-1 if left else 1)
+                if self._settings_editing:
+                    self._settings_edit_step(-1 if left else 1)
+                elif not self._has_trackball:
+                    self._settings_adjust(-1 if left else 1)
         if click:
             if self.state == STATE_IMAGE:
                 self._exit_image_view()
@@ -5284,15 +5522,21 @@ class UI:
                     if self.ssh_idx < self.ssh_scroll:
                         self.ssh_scroll = self.ssh_idx
         elif self.state == STATE_SETTINGS:
-            self._settings_scroll_up()
+            if self._settings_editing:
+                self._settings_edit_step(1)
+            else:
+                self._settings_scroll_up()
         elif self.state == STATE_BROWSER:
             # Move cursor up; scroll viewport when cursor reaches top
             if self.browser_cursor > 0:
                 self.browser_cursor -= 1
+                self._browser_link_sub = 0
             elif self.browser_cursor == 0 and self.browser_scroll > 0:
                 self.browser_scroll -= 1
+                self._browser_link_sub = 0
             elif self.browser_cursor < 0:
                 self.browser_cursor = 0
+                self._browser_link_sub = 0
         elif self.state == STATE_SHELL:
             if self._shell_menu:
                 self._shell_menu_move(-1)
@@ -5360,17 +5604,23 @@ class UI:
                     if self.ssh_idx >= self.ssh_scroll + _rows:
                         self.ssh_scroll = self.ssh_idx - _rows + 1
         elif self.state == STATE_SETTINGS:
-            self._settings_scroll_down()
+            if self._settings_editing:
+                self._settings_edit_step(-1)
+            else:
+                self._settings_scroll_down()
         elif self.state == STATE_BROWSER:
             # Move cursor down; scroll viewport when cursor reaches bottom
             _rows = BODY_ROWS - 1
             max_scroll = max(0, len(self.browser_lines) - _rows)
             if self.browser_cursor < 0:
                 self.browser_cursor = 0
+                self._browser_link_sub = 0
             elif self.browser_cursor < _rows - 1:
                 self.browser_cursor += 1
+                self._browser_link_sub = 0
             elif self.browser_scroll < max_scroll:
                 self.browser_scroll += 1
+                self._browser_link_sub = 0
         elif self.state == STATE_SHELL:
             if self._shell_menu:
                 self._shell_menu_move(1)
@@ -5562,8 +5812,116 @@ class UI:
         self._cache = [''] * CACHE_ROWS
         self.dirty = True
 
+    def _settings_edit_begin(self):
+        """Enter inline edit mode for the selected multi-value settings row."""
+        if self._settings_page == _SET_MAIN:
+            if self._settings_idx == 4:
+                self._settings_edit_orig = self._volume
+            elif self._settings_idx == 7:
+                self._settings_edit_orig = self._screen_timeout_ms
+            elif self._settings_idx == 8:
+                self._settings_edit_orig = self._wake_mode
+            elif self._settings_idx == 11:
+                self._settings_edit_orig = self._tz_min
+            else:
+                return False
+        elif self._settings_page == _SET_LORA and 1 <= self._lora_field <= 4:
+            if self._lora_edit is None:
+                return False
+            self._settings_edit_orig = self._lora_edit[_LORA_FIELDS[self._lora_field]]
+        else:
+            return False
+        self._settings_editing = True
+        self._cache = [''] * CACHE_ROWS
+        self.dirty = True
+        return True
+
+    def _settings_edit_step(self, delta):
+        """Step the option currently in inline edit mode (preview only;
+        persisted on accept, restored on cancel)."""
+        if self._settings_page == _SET_LORA:
+            if 1 <= self._lora_field <= 4:
+                self._lora_cycle(_LORA_FIELDS[self._lora_field], delta)
+                self._cache = [''] * CACHE_ROWS
+                self.dirty = True
+            return
+        if self._settings_page != _SET_MAIN:
+            return
+        if self._settings_idx == 4:      # Volume
+            self._volume = max(0, min(10, self._volume + delta))
+        elif self._settings_idx == 7:    # Sleep timeout
+            choices = _TIMEOUT_CHOICES
+            try:
+                i = choices.index(self._screen_timeout_ms)
+            except ValueError:
+                i = 0
+            self._screen_timeout_ms = choices[(i + delta) % len(choices)]
+        elif self._settings_idx == 8:    # Auto-wake policy
+            self._wake_mode = (self._wake_mode + delta) % 3
+        elif self._settings_idx == 11:   # Time zone
+            self.set_tz(self._tz_min + 30 * delta)
+        else:
+            return
+        self._cache = [''] * CACHE_ROWS
+        self.dirty = True
+
+    def _settings_edit_accept(self):
+        """Commit the inline-edited setting and leave edit mode."""
+        orig = self._settings_edit_orig
+        self._settings_editing = False
+        self._settings_edit_orig = None
+        if self._settings_page == _SET_MAIN:
+            if self._settings_idx == 4 and self._volume != orig:
+                if self.on_volume:
+                    self.on_volume(self._volume)
+            elif self._settings_idx == 7 and self._screen_timeout_ms != orig:
+                if self.on_screen_timeout:
+                    try:
+                        self.on_screen_timeout(self._screen_timeout_ms)
+                    except Exception:
+                        pass
+            elif self._settings_idx == 8 and self._wake_mode != orig:
+                if self.on_wake_mode:
+                    try:
+                        self.on_wake_mode(self._wake_mode)
+                    except Exception:
+                        pass
+            elif self._settings_idx == 11 and self._tz_min != orig:
+                if self.on_tz:
+                    try:
+                        self.on_tz(self._tz_min)
+                    except Exception:
+                        pass
+        elif self._settings_page == _SET_LORA and 1 <= self._lora_field <= 4:
+            if (self._lora_edit is not None
+                    and self._lora_edit[_LORA_FIELDS[self._lora_field]] != orig):
+                self._lora_applying = ""
+        self._cache = [''] * CACHE_ROWS
+        self.dirty = True
+
+    def _settings_edit_cancel(self):
+        """Restore the original value and leave inline edit mode."""
+        orig = self._settings_edit_orig
+        self._settings_editing = False
+        self._settings_edit_orig = None
+        if orig is not None:
+            if self._settings_page == _SET_MAIN:
+                if self._settings_idx == 4:
+                    self._volume = orig
+                elif self._settings_idx == 7:
+                    self._screen_timeout_ms = orig
+                elif self._settings_idx == 8:
+                    self._wake_mode = orig
+                elif self._settings_idx == 11:
+                    self.set_tz(orig)
+            elif self._settings_page == _SET_LORA and 1 <= self._lora_field <= 4:
+                if self._lora_edit is not None:
+                    self._lora_edit[_LORA_FIELDS[self._lora_field]] = orig
+        self._cache = [''] * CACHE_ROWS
+        self.dirty = True
+
     def _settings_adjust(self, delta):
-        """Trackball left/right on an adjustable settings row."""
+        """Left/right on an adjustable settings row (Pro arrows & touch)."""
         if self._settings_page == _SET_TCP_HOST:
             if self._tcp_field == 4 and self._tcp_edit is not None:
                 self._tcp_cycle_size(delta)
