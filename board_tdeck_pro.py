@@ -135,12 +135,18 @@ spi = SPI(1, baudrate=_SPI_LORA, **_SPI_PINS)
 _disp_cs = Pin(DISP_CS, Pin.OUT, value=1)
 _disp_dc = Pin(DISP_DC, Pin.OUT, value=1)
 _disp_busy = Pin(DISP_BUSY, Pin.IN)
+Pin(getattr(config, "LORA_CS", 3), Pin.OUT, value=1)
+sd_cs = Pin(getattr(config, "SDCARD_CS", 48), Pin.OUT, value=1)
+# 80 idle clocks with all CS lines high releases any SD card left active on MISO.
+spi.write(b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff")
+_SD_RELEASE_FF = b"\xff\xff\xff\xff\xff\xff\xff\xff"
 # V1.1/MAX have a real panel reset line (tdeck_pro_rev.pins); the driver
 # pulses it on init. V1.0 has none and resets the panel over a command.
 _disp_rst = Pin(DISP_RES, Pin.OUT, value=1) if DISP_RES >= 0 else None
 
 
 def spi_acquire_display():
+    sd_cs.value(1)
     spi.init(baudrate=_SPI_DISP, **_SPI_PINS)
 
 
@@ -151,11 +157,23 @@ def spi_release_display():
 
 def spi_acquire_lora():
     _disp_cs.value(1)
+    sd_cs.value(1)
     spi.init(baudrate=_SPI_LORA, **_SPI_PINS)
 
 
 def spi_release_lora():
     pass  # the LoRa driver manages its own CS
+
+
+def spi_acquire_sd(baudrate=None):
+    _disp_cs.value(1)
+    spi.init(baudrate=_SPI_LORA if baudrate is None else baudrate, **_SPI_PINS)
+
+
+def spi_release_sd():
+    sd_cs.value(1)
+    spi.write(_SD_RELEASE_FF)
+    spi.init(baudrate=_SPI_LORA, **_SPI_PINS)
 
 
 # --- display ---------------------------------------------------------------

@@ -58,13 +58,16 @@ HAS_JPEG_SPLASH = _impl.HAS_JPEG_SPLASH
 # drawn dim to mean "off" has to be drawn as background instead.
 MONO_DISPLAY = _impl.MONO_DISPLAY
 
-# Shared SPI bus, and the arbitration that lets the display and the radio take
-# turns on it. Both boards share one pin set and switch only the clock rate.
+# Shared SPI bus, and the arbitration that lets the display, radio and microSD
+# take turns on it. Both boards share one pin set and switch only the clock rate.
 spi = _impl.spi
+sd_cs = _impl.sd_cs
 spi_acquire_display = _impl.spi_acquire_display
 spi_release_display = _impl.spi_release_display
 spi_acquire_lora = _impl.spi_acquire_lora
 spi_release_lora = _impl.spi_release_lora
+spi_acquire_sd = _impl.spi_acquire_sd
+spi_release_sd = _impl.spi_release_sd
 
 # Display. `tft` answers to the ST7789 surface ui.py draws through; `flush`
 # pushes a completed frame and is a no-op where drawing already reaches the

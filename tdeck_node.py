@@ -314,6 +314,8 @@ def _net_busy():
     st = sys.modules.get("urns.stamps")
     if st is not None and st.interactive_active():
         return True
+    if _chat_store is not None and _chat_store.has_pending():
+        return True
     return bool(getattr(router, "pending_outbound", None))
 
 # --- Battery sense (board-declared pin/divider; self-disabling) ---
@@ -1772,6 +1774,8 @@ def forget_peer(key):
     message makes a fresh row under its own key."""
     for h in [h for h, pk in _lxmf_to_peer.items() if pk == key]:
         _lxmf_to_peer.pop(h, None)
+    if _chat_store is not None:
+        _chat_store.enqueue_delete(key)
 
 
 _dest_tab_cache = {}   # dest_hash -> TAB_MSG/TAB_NET/TAB_RRC/TAB_SSH or -1
@@ -1898,8 +1902,12 @@ gui.my_address = dest.hexhash
 gui.my_lxma_uri = "lxma://" + dest.hexhash + ":" + rns.identity.get_public_key().hex()
 def _on_audio_play(audio_data, audio_mode):
     import uasyncio as asyncio
+    if _audio_playing:
+        stop_audio_play()
+        return
     asyncio.create_task(_play_audio(audio_data, audio_mode))
 gui.on_audio_play = _on_audio_play
+gui.on_audio_stop = lambda: stop_audio_play()
 
 # --- NomadNet page browser (NET tab) ---
 import nomad_browser
@@ -2211,79 +2219,85 @@ async def _show_audio_status(text, timeout_ms=3000):
         await asyncio.sleep_ms(20)
 
 
+_audio_playing = False
+_audio_stop = False
+
+
+def stop_audio_play():
+    """Request immediate stop of active voice decoding/playback (trackball click / tap)."""
+    global _audio_stop
+    if not _audio_playing:
+        return False
+    _audio_stop = True
+    return True
+
+
 async def _play_audio(audio_data, codec_mode):
     """Decode (if needed) and play Codec2 audio. Shows status in navbar."""
+    global _audio_playing, _audio_stop
     import uasyncio as asyncio
-    cache_id = id(audio_data)
+    if _audio_playing:
+        _audio_stop = True
+        return
+    _audio_playing = True
+    _audio_stop = False
+    try:
+        cache_id = id(audio_data)
 
-    # Decode on first click, cache for instant replay
-    if cache_id not in _pcm_cache:
-        bpf = 8 if codec_mode == 0 else 6
-        n_frames = len(audio_data) // bpf
-        dur = n_frames * 20 // 1000  # audio duration in seconds
-        await _show_audio_status("decode " + str(dur) + "s audio")   # before the blocking decode
-        try:
-            gc.collect()
-            if DEBUG >= 1:
-                print("[Audio] decode start:", n_frames, "frames, mode:", codec_mode,
-                      "mem:", gc.mem_free())
-            # Batch decode — gain=2 for comfortable speaker volume
-            pcm = _codec2_mod.decode(audio_data, codec_mode, 2)
-            if DEBUG >= 1:
-                print("[Audio] decoded", len(pcm), "B")
-            gc.collect()
-            if len(_pcm_cache) >= 1:
-                _pcm_cache.pop(next(iter(_pcm_cache)))
-            _pcm_cache[cache_id] = pcm
-        except Exception as e:
-            if DEBUG >= 1:
-                import sys
-                print("[Audio] decode error:", e)
-                sys.print_exception(e)
-            gui._audio_status = None
-            gui._nav_mid_cache = ''
-            gui.dirty = True
+        # Decode on first click, cache for instant replay
+        if cache_id not in _pcm_cache:
+            bpf = 8 if codec_mode == 0 else 6
+            n_frames = len(audio_data) // bpf
+            dur = n_frames * 20 // 1000  # audio duration in seconds
+            await _show_audio_status("decode " + str(dur) + "s audio")   # before the blocking decode
+            if _audio_stop:
+                return
+            try:
+                gc.collect()
+                if DEBUG >= 1:
+                    print("[Audio] decode start:", n_frames, "frames, mode:", codec_mode,
+                          "mem:", gc.mem_free())
+                # Batch decode — gain=2 for comfortable speaker volume
+                pcm = _codec2_mod.decode(audio_data, codec_mode, 2)
+                if DEBUG >= 1:
+                    print("[Audio] decoded", len(pcm), "B")
+                gc.collect()
+                if len(_pcm_cache) >= 1:
+                    _pcm_cache.pop(next(iter(_pcm_cache)))
+                _pcm_cache[cache_id] = pcm
+            except Exception as e:
+                if DEBUG >= 1:
+                    import sys
+                    print("[Audio] decode error:", e)
+                    sys.print_exception(e)
+                return
+
+        if _audio_stop:
+            return
+        pcm = _pcm_cache.get(cache_id)
+        if pcm is None:
             return
 
-    pcm = _pcm_cache.get(cache_id)
-    if pcm is None:
+        # Stream to I2S via uasyncio.StreamWriter (non-blocking ASYNCIO mode)
+        # so kbd_loop, trackball, touch, GUI and LoRa stay responsive during
+        # playback and a click/tap stops audio immediately.
+        gc.collect()
+        await _show_audio_status("playing")
+        if _audio_stop:
+            return
+        if DEBUG >= 1:
+            print("[Audio] playing", len(pcm), "B PCM")
+
+        stopped = await sound.play_pcm_async(pcm, lambda: _audio_stop)
+        if DEBUG >= 1:
+            print("[Audio] playback", "stopped" if (stopped or _audio_stop) else "complete")
+    finally:
+        _audio_playing = False
+        _audio_stop = False
         gui._audio_status = None
+        gui._playing_mid = None
         gui._nav_mid_cache = ''
         gui.dirty = True
-        return
-
-    # Play on thread — I2S write() releases GIL while DMA drains,
-    # so main event loop (LoRa, keyboard) keeps running without gaps
-    gc.collect()
-    await _show_audio_status("playing")   # painted BEFORE the thread starts
-    if DEBUG >= 1:
-        print("[Audio] playing", len(pcm), "B PCM")
-
-    import _thread
-    _playing = True
-    def _play_thread(pcm_data):
-        nonlocal _playing
-        try:
-            chunk = 3200  # 200ms at 8kHz 16-bit mono — larger chunks reduce gaps
-            mv = memoryview(pcm_data)  # zero-copy slicing
-            i = 0
-            while i < len(pcm_data):
-                end = min(i + chunk, len(pcm_data))
-                sound.play_pcm(mv[i:end])
-                i = end
-        except:
-            pass
-        _playing = False
-
-    _thread.start_new_thread(_play_thread, (pcm,))
-    while _playing:
-        await asyncio.sleep_ms(50)
-
-    if DEBUG >= 1:
-        print("[Audio] playback complete")
-    gui._audio_status = None
-    gui._nav_mid_cache = ''
-    gui.dirty = True
 
 
 async def initial_announce():
@@ -2449,6 +2463,96 @@ async def _start_power():
     await power.loop(p)
 
 
+_sd_mount = None
+_chat_store = None
+
+
+def _on_sd_error(exc):
+    if DEBUG >= 1:
+        print("[SD] error:", exc)
+    if _sd_mount is not None:
+        _sd_mount.unmount_and_idle()
+        _sd_mount.present = False
+    gui.set_sd_available(False)
+
+
+def _sd_is_busy():
+    import ui as _ui
+    return bool(gui.state == _ui.STATE_RECORDING or gui._flushing
+                or gui._stroke_down or gui._audio_status)
+
+
+def _on_screen_sleep_sd():
+    if _chat_store is not None and _chat_store.has_pending() and not _sd_is_busy():
+        _chat_store.flush()
+
+
+def set_save_chats_sd(enabled):
+    """Setup > Save conversations to SD: mount/unmount and persist preference."""
+    enabled = bool(enabled)
+    if _sd_mount is None or _chat_store is None:
+        return False
+    if enabled:
+        if not _sd_mount.mount():
+            _on_sd_error("mount failed")
+            return False
+        _chat_store.enabled = True
+        if not _chat_store.flush_all(gui.peers, gui.chat_history,
+                                     gui._image_cache, gui._audio_cache):
+            return False
+    else:
+        _chat_store.enabled = False
+        _chat_store._pending.clear()
+        _chat_store.reset_mount_state()
+        _sd_mount.unmount_and_idle()
+    settings = _load_settings()
+    settings["save_chats_sd"] = enabled
+    _save_settings(settings)
+    return True
+
+
+def _init_sd_chats():
+    """Probe microSD once at boot, restore saved conversations + peers when
+    enabled, or unmount into CMD0 idle when disabled."""
+    global _sd_mount, _chat_store
+    import chat_store
+    import ui as _ui
+    from urns.identity import Identity
+    _sd_mount = chat_store.SDMount(
+        board.spi, board.sd_cs, board.spi_acquire_sd, board.spi_release_sd)
+    _chat_store = chat_store.ChatStore(
+        max_peers=_ui.MAX_PEERS, max_history=_ui.MAX_HISTORY,
+        on_error=_on_sd_error)
+    want_sd = bool(_load_settings().get("save_chats_sd", False))
+    present = _sd_mount.probe_and_mount(keep_mounted=want_sd)
+    gui.set_sd_available(present)
+    gui._save_chats_sd = bool(present and want_sd)
+    gui.on_save_chats_sd = set_save_chats_sd
+    gui.on_chat_message = _chat_store.enqueue_message
+    gui.on_message_status = _chat_store.enqueue_status
+    gui.on_peer_name = _chat_store.enqueue_name
+    gui.on_has_media = _chat_store.has_media
+    gui.on_load_media = _chat_store.load_media
+    gui.on_screen_sleep = _on_screen_sleep_sd
+    if not (present and want_sd):
+        return
+    _chat_store.enabled = True
+    convos = _chat_store.load_all()
+    if DEBUG >= 1:
+        print("[SD] loaded", len(convos), "saved conversations")
+    # Insert oldest-to-newest so _place() puts the most recent chat first
+    # directly under the starred favourites.
+    for dh, name, _last_ts, msgs in reversed(convos):
+        if dh not in gui.peers:
+            gui.add_peer(dh, name, seen=0)
+        elif name and gui.peers[dh].get("name") in (None, "?"):
+            gui.peers[dh]["name"] = name
+        if dh in Identity.known_destinations:
+            _lxmf_to_peer[dh] = dh
+        gui.load_chat_history(dh, msgs, on_media=_chat_store.register_media)
+    gui._cursor_home()
+
+
 def main():
     import uasyncio as asyncio
 
@@ -2464,6 +2568,7 @@ def main():
     gui.load_favorites()
     _retain_favourites()
     gui.on_favorite = _retain
+    _init_sd_chats()
 
     if DEBUG >= 1:
         print("Starting event loop...")
@@ -2490,6 +2595,9 @@ def main():
         asyncio.create_task(supervise.run("ticker", gui.ticker_loop))
         asyncio.create_task(supervise.run("power", _start_power))
         asyncio.create_task(supervise.run("wifi", _wifi_policy_loop))
+        if _chat_store is not None:
+            asyncio.create_task(supervise.run(
+                "sd", lambda: _chat_store.flush_loop(_sd_is_busy)))
         if board.HAS_POWER_OFF:
             asyncio.create_task(supervise.run("lowbat", _low_battery_loop))
         await _original_run()

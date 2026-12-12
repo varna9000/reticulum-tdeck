@@ -218,6 +218,8 @@ def _visible_lines(ui, rows):
 
 def draw_rooms(ui):
     """Hub console: the MOTD and any /list reply, verbatim."""
+    if _u._pro is not None:
+        return _u._pro.draw_rrc_hub(ui)
     if ui._rrc_hub_name:
         # The status gets all but ~8 columns of hub name: cut at 10 it read
         # "rate limit" / "send faile", which says nothing.
@@ -388,7 +390,7 @@ def handle_key(ui, ch, key):
         if ch == 8:                      # backspace: edit, or leave when empty
             if ui._rrc_input:
                 ui._rrc_input = ui._rrc_input[:-1]
-                ui.dirty = True
+                ui._input_dirty = True
                 return True
             if _settled(ui):
                 # Empty composer + backspace parts the room, exactly as the
@@ -408,7 +410,7 @@ def handle_key(ui, ch, key):
         # past the visible width stays visible rather than being refused.
         if 32 <= ch < 127 and _blen(ui._rrc_input) < _cap(ui):
             ui._rrc_input += chr(ch)
-            ui.dirty = True
+            ui._input_dirty = True
             return True
     return False
 
@@ -860,6 +862,7 @@ def _refresh_rooms(ui):
 
 def panel_close(ui):
     ui._rrc_panel = False
+    ui._pro_rrc_body_ck = None
     _invalidate_rows(ui)
     ui.dirty = True
 
@@ -956,12 +959,7 @@ def draw_room(ui):
     # gets the same clearance from its "<" glyph; this row has no glyph, so
     # it pays for the space directly.
     if _u._pro is not None:
-        _u._pro.rrc_header(ui, "< " + room, count)
-        _draw_scrollback(ui)
-        if ui._rrc_panel:
-            draw_panel(ui)
-        _draw_composer(ui)
-        return
+        return _u._pro.draw_rrc_room(ui)
     name = _ascii(room)[:COLS - len(count) - 3]
     # Cached like _draw_header/draw_browser's header -- the key covers
     # both the room name and the member count, so either changing repaints.

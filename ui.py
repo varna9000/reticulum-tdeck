@@ -156,6 +156,10 @@ _ADDR_ROWS = 1 if COLS >= 40 else 2      # Setup rows 12.. that are the address
 # Touch feedback (the Pro's motor click). Past the last row either layout
 # numbers, so the v1 cannot reach it; ui_pro.SETUP_IDX places it.
 _SET_HAPTICS = 16
+# Save conversations to SD card (both v1 and Pro, shown only when an SD card
+# is present at boot).
+_SET_SD_CHATS = 17
+_SETUP_ORDER_SD = (0, 1, 3, 10, 9, 4, 5, 6, 7, 8, 11, _SET_SD_CHATS, 2, 12, 13 if COLS >= 40 else 14)
 _QR_HOLD_MS = 120000                     # QR page keeps the screen on this long
 
 # Row cache slots: the navbar, one per body row, then the footer hint line and
@@ -870,6 +874,7 @@ class UI:
         self.browser_scroll = 0
         self.browser_cursor = -1  # -1 = inactive, else visible-row index
         self.browser_status = None  # transient status/error footer text
+        self._browser_status_until = 0
         self._browser_can_back = False
         self._page_gen = 0        # bumped per page; keys the row cache
         self._browser_link_rows = {}  # visible row -> selected link index
@@ -900,6 +905,7 @@ class UI:
         self._transfer_res = None      # the resource behind transfer_progress
         self._transfer_ms = 0          # ticks of its last progress report
         self._audio_status = None      # None, "decoding", or "playing"
+        self._playing_mid = None       # (peer_hash, mid) while that voice clip plays
         self._nav_status_drawn = None  # the status text the navbar last painted
         self._rec_seconds = 0          # recording duration counter (driven by node)
         self._rec_max = REC_MAX_SECS   # max recording length in seconds
@@ -989,10 +995,9 @@ class UI:
         self._settings_scroll = 0
         self._radio_rows = 0  # row count of the radio stats page (for scroll clamp)
         self._volume = 8  # 0-10, synced with sound.volume
-        # The keyboard backlight has a preference and a hardware state, and on
-        # boards with no display backlight they are not the same thing: the
-        # light follows the screen in and out of its inactivity sleep, while
-        # _kbd_bl stays whatever the user chose. See _kbd_tracks_screen().
+        # The keyboard backlight has a preference and a hardware state: the
+        # light follows the screen in and out of its inactivity sleep on all
+        # boards, while _kbd_bl stays whatever the user chose.
         self._kbd_bl = False      # user preference (restored from settings)
         self._kbd_bl_lit = False  # what the hardware is actually doing
         self._auto_announce = False   # periodic re-announce toggle
@@ -1075,10 +1080,20 @@ class UI:
         self.on_kbd_backlight_drive = None  # (on) -> bool; drives only, no save
         self._haptics = False         # a click for every accepted touch (Pro); off unless saved on
         self.on_haptics = None        # (enabled); persists the setting
+        self._sd_present = False      # True when a readable SD card was detected at boot
+        self._save_chats_sd = False   # Save conversations to SD card toggle
+        self.on_save_chats_sd = None  # (enabled) -> bool | None; persists + mounts/flushes
+        self.on_chat_message = None   # (dest, name, mid, is_mine, text, ts, status, has_img, has_aud, image, audio, audio_mode)
+        self.on_message_status = None # (dest, mid, status)
+        self.on_peer_name = None      # (dest, name)
+        self.on_has_media = None      # (dest, mid) -> bool (O(1) SD media index check)
+        self.on_load_media = None     # (dest, mid) -> ("img"|"aud", bytes, audio_mode) | None
+        self.on_screen_sleep = None   # () -> None; flush pending SD writes before sleep
         self.on_battery = None        # () -> volts | None, set from the board
         self.on_usb_power = None      # () -> bool: external power present, set from the board
         self.ext_power = False        # last on_usb_power() (or the 4.3 V rule without one)
         self.on_audio_play = None     # (codec2_bytes, mode) -> None
+        self.on_audio_stop = None     # () -> bool — stop active voice playback
         self.on_record_start = None   # () -> None
         self.on_record_stop = None    # (send: bool) -> None
         self.on_listen_start = None   # () -> None; decode a DTMF hash, then listen_result()
@@ -1139,20 +1154,6 @@ class UI:
 
     def set_backlight(self, bl_pin):
         self._bl = bl_pin
-
-    def _kbd_tracks_screen(self):
-        """True where the keyboard backlight should follow the screen's sleep.
-
-        Gated on there being no display backlight, which is the reason it
-        matters rather than a proxy for it. A board with one already dims on
-        sleep and already saves the power; a board without -- the e-ink Pro --
-        blanks nothing, holds its last frame with no power, and gives no sign
-        at all of whether it is awake. There the keyboard light is the only
-        thing that can show it, and it is the largest discretionary draw on
-        the board, so leaving it lit through an hour of sleep is the one place
-        the timeout could save real current and currently does not.
-        """
-        return self._bl is None
 
     def _drive_kbd_backlight(self, on):
         """Drive the light for a sleep or a wake, leaving the preference alone.
@@ -1286,7 +1287,7 @@ class UI:
                 # The image viewer draws once and then idles: without this
                 # the sleep screen stays on the panel after a wake there.
                 self._image_drawn = False
-            if self._kbd_tracks_screen() and self._kbd_bl and not self._kbd_bl_lit:
+            if self._kbd_bl and not self._kbd_bl_lit:
                 self._drive_kbd_backlight(True)
         self._last_activity = time.ticks_ms()
 
@@ -1312,13 +1313,34 @@ class UI:
         except Exception:
             pass
 
+    def set_sd_available(self, present):
+        """Show or hide the Setup 'Save conversations to SD' row."""
+        present = bool(present)
+        if self._sd_present == present:
+            return
+        self._sd_present = present
+        if not present and self._settings_idx == _SET_SD_CHATS:
+            self._settings_idx = 11
+        if ((self.state == STATE_SETTINGS and self._settings_page == _SET_MAIN)
+                or self.state == STATE_CHAT):
+            self._cache = [''] * CACHE_ROWS
+            self.dirty = True
+
+    def _setup_order(self):
+        return _SETUP_ORDER_SD if self._sd_present else SETUP_ORDER
+
     def sleep_screen(self):
         if self._screen_on:
             if self._bl:
                 self._bl.value(0)
             self._screen_on = False
-            if self._kbd_tracks_screen() and self._kbd_bl_lit:
+            if self._kbd_bl_lit:
                 self._drive_kbd_backlight(False)
+            if self.on_screen_sleep is not None:
+                try:
+                    self.on_screen_sleep()
+                except Exception:
+                    pass
             if self._bl is None:
                 self._draw_sleep_screen()
 
@@ -1498,7 +1520,8 @@ class UI:
         cells; drawing the bare text and erasing the tail with fill_rect
         (SPI-only, ~6x cheaper than space glyphs) roughly halves a typical
         scroll frame."""
-        bg = bg or self.BG_DARK
+        if bg is None:
+            bg = self.BG_DARK
         g = self._tb(text[:COLS].rstrip()) if text else b''
         if g:
             self.tft.text(self.font, g, 0, y, fg, bg)
@@ -1558,9 +1581,10 @@ class UI:
         """Neon body frame — top/bottom rails + short corner arms. Drawn last
         each redraw (over content) so it stays crisp on every screen and the
         corners never get chewed by full-width rows or the scrollbar."""
-        if _pro is not None and (self.state in (STATE_NODES, STATE_CHAT, STATE_RECORDING)
+        if _pro is not None and (self.state in (STATE_NODES, STATE_CHAT, STATE_RECORDING,
+                                               STATE_BROWSER, STATE_SHELL, STATE_RRC_ROOMS, STATE_RRC_CHAT)
                                  or (self.state == STATE_SETTINGS and self._settings_page == _SET_MAIN)):
-            return      # the Pro's list, chat, recording and Setup screens have their own rules
+            return      # the Pro's Concept 3 screens have their own clean inset rules
         _cx = self.NEON_CYAN
         _L = 12  # corner arm length
         _top = NAV_H                  # right under the navbar, no gap
@@ -1848,7 +1872,12 @@ class UI:
         cache_key = title + path
         if _pro is not None:
             # The band every Pro screen has: "< title" (a tap there leaves).
+            _hdr_prev = self._cache[1]
             _pro.rrc_header(self, "< " + self.browser_title, path)
+            if self._cache[1] != _hdr_prev:
+                self.tft.fill_rect(0, _pro.CHAT_HDR_Y + _pro.CHAT_HDR_H, SCREEN_W, _pro.BROWSER_Y - (_pro.CHAT_HDR_Y + _pro.CHAT_HDR_H), self.BG_DARK)
+                _bot = _pro.BROWSER_Y + _pro.BROWSER_ROWS * CHAR_H
+                self.tft.fill_rect(0, _bot, SCREEN_W, _pro.BROWSER_DOCK_Y - _bot, self.BG_DARK)
         elif self._cache[1] != cache_key:
             self._cache[1] = cache_key
             self.tft.text(self.font, self._tb(_pad(title)), 0, BODY_Y, self.NEON_CYAN, self.BG_DARK)
@@ -1858,7 +1887,10 @@ class UI:
         if _pro is None:
             self.tft.fill_rect(0, BODY_Y + CHAR_H - 1, SCREEN_W, 1, self.DIM_CYAN)
 
-        _rows = BODY_ROWS - 1
+        _rows = self._browser_rows()
+        _y0 = _pro.BROWSER_Y if _pro is not None else (BODY_Y + CHAR_H)
+        _pad_x = _pro.BROWSER_PAD_X if _pro is not None else 0
+        _max_cols = _pro.BROWSER_COLS if _pro is not None else COLS
         lines = self.browser_lines
         max_scroll = max(0, len(lines) - _rows)
         if self.browser_scroll > max_scroll:
@@ -1869,7 +1901,7 @@ class UI:
 
         self._browser_link_rows = {}
         for i in range(_rows):
-            y = BODY_Y + (i + 1) * CHAR_H
+            y = _y0 + i * CHAR_H
             ci = i + 2
             if i < len(visible):
                 d = self.browser_scroll + i
@@ -1895,41 +1927,78 @@ class UI:
                         self._browser_link_rows[i] = sel_li
                     else:
                         self._browser_link_rows[i] = row_links[0]
+                # On Pro e-paper, only a focused LINK changes row appearance (never a full-row black bar).
+                eff_hl = (hl and sel_li is not None) if _pro is not None else hl
                 ck = (str(self._page_gen) + ":" + str(d)
-                      + ((":h" + (str(sel_li) if sel_li is not None else "")) if hl else ""))
+                      + ((":h" + (str(sel_li) if sel_li is not None else "")) if eff_hl else ""))
                 if self._cache[ci] == ck:
                     continue
                 self._cache[ci] = ck
-                row_bg = self.SEL_BG if hl else self.BG_DARK
-                self.tft.text(self.font, _pad(""), 0, y, self.NEON_CYAN, row_bg)
-                multi = hl and len(row_links) > 1
-                for col, text, fg, bg, link in spans:
-                    # span bg wins (e.g. h1 bar); default bg follows highlight
-                    bg_use = row_bg if bg == self.BG_DARK else bg
-                    fg_use = fg
-                    if multi and link == sel_li:
-                        if self._mono:
-                            fg_use = self.WHITE
-                            bg_use = self.BG_DARK
+                if _pro is not None:
+                    self.tft.fill_rect(0, y, SBAR_X, CHAR_H, self.BG_DARK)
+                    for col, text, fg, bg, link in spans:
+                        if col >= _max_cols:
+                            continue
+                        t_draw = text[:_max_cols - col]
+                        if not t_draw:
+                            continue
+                        sx = _pad_x + col * CHAR_W
+                        sw = len(t_draw) * CHAR_W
+                        if eff_hl and link == sel_li:
+                            # Tight rounded pill around ONLY the focused link span
+                            if bg == self.BG_DARK:
+                                _pro._rrect_fill(self.tft, max(2, sx - 2), y, min(SBAR_X - 2 - max(2, sx - 2), sw + 4), CHAR_H, self.SEL_BG, 2)
+                                self.tft.text(self.font, self._tb(t_draw), sx, y, self.BG_DARK, self.SEL_BG)
+                            else:
+                                _pro._rrect_fill(self.tft, max(2, sx - 2), y, min(SBAR_X - 2 - max(2, sx - 2), sw + 4), CHAR_H, self.BG_DARK, 2)
+                                self.tft.text(self.font, self._tb(t_draw), sx, y, self.NEON_CYAN, self.BG_DARK)
                         else:
-                            fg_use = self.YELLOW
-                    self.tft.text(self.font, self._tb(text), col * CHAR_W, y, fg_use, bg_use)
-                # Cursor accent bar (magenta on link rows, dim otherwise)
-                if hl:
-                    ac = self.NEON_MAG if i in self._browser_link_rows else self.DIM_CYAN
-                    self.tft.fill_rect(0, y, 3, CHAR_H, ac)
+                            self.tft.text(self.font, self._tb(t_draw), sx, y, fg, bg)
+                            if link is not None:
+                                # Style A: subtle 1 px dotted underline under every unfocused link span
+                                _pro.draw_dotted_underline(self.tft, sx, y + CHAR_H - 1, sw, fg)
+                else:
+                    row_bg = self.SEL_BG if hl else self.BG_DARK
+                    self.tft.text(self.font, _pad(""), 0, y, self.NEON_CYAN, row_bg)
+                    multi = hl and len(row_links) > 1
+                    for col, text, fg, bg, link in spans:
+                        # span bg wins (e.g. h1 bar); default bg follows highlight
+                        bg_use = row_bg if bg == self.BG_DARK else bg
+                        fg_use = fg
+                        if multi and link == sel_li:
+                            if self._mono:
+                                fg_use = self.WHITE
+                                bg_use = self.BG_DARK
+                            else:
+                                fg_use = self.YELLOW
+                        self.tft.text(self.font, self._tb(text), col * CHAR_W, y, fg_use, bg_use)
+                    # Cursor accent bar (magenta on link rows, dim otherwise)
+                    if hl:
+                        ac = self.NEON_MAG if i in self._browser_link_rows else self.DIM_CYAN
+                        self.tft.fill_rect(0, y, 3, CHAR_H, ac)
             else:
-                self._draw_row_cached(ci, "", y, self.NEON_CYAN)
+                if _pro is not None:
+                    if self._cache[ci] != "":
+                        self._cache[ci] = ""
+                        self.tft.fill_rect(0, y, SBAR_X, CHAR_H, self.BG_DARK)
+                else:
+                    self._draw_row_cached(ci, "", y, self.NEON_CYAN)
 
         # Scroll indicator on right edge (below the header)
         _track_h = _rows * CHAR_H
-        self.tft.fill_rect(SBAR_X, BODY_Y + CHAR_H, SBAR_W, _track_h, self.BG_DARK)
+        self.tft.fill_rect(SBAR_X, _y0, SBAR_W, _track_h, self.BG_DARK)
         if len(lines) > _rows:
             _bar_h = max(6, _track_h * _rows // len(lines))
-            _bar_y = BODY_Y + CHAR_H + self.browser_scroll * _track_h // len(lines)
+            _bar_y = _y0 + self.browser_scroll * _track_h // len(lines)
             self.tft.fill_rect(SBAR_X, _bar_y, SBAR_W, _bar_h, self.DIM_CYAN)
 
         # Footer: transient status/error, link position, else key hints
+        if _pro is not None:
+            _li = self._browser_link_rows.get(self.browser_cursor)
+            _on_link = _li is not None and bool(self.browser_links)
+            _pos = ("%d/%d " % (_li + 1, len(self.browser_links))) if _on_link else ""
+            _pro.draw_browser_footer(self, _pos, _on_link)
+            return
         if self.browser_status:
             foot = self.browser_status[:COLS]
             if self._cache[FOOT_SLOT] != foot:
@@ -2106,18 +2175,18 @@ class UI:
                 self._visible_msg_lines[i] = mid
 
                 is_highlighted = (i == self.chat_cursor)
-                in_cache = (self.selected_peer, mid) in self._image_cache if has_image and is_first else True
+                in_cache = self._has_image(self.selected_peer, mid) if has_image and is_first else True
+                audio_ok = self._has_audio(self.selected_peer, mid) if has_audio and is_first else True
 
-                # Cache check: skip row if text and highlight state unchanged
-                ck = text + ("\x01" if is_highlighted else "\x00")
+                # Cache check: skip row if text, highlight, or expiry state unchanged
+                ck = text + ("\x01" if is_highlighted else "\x00") + ("\x02" if not (in_cache and audio_ok) else "")
                 if self._cache[ci] == ck:
                     continue
                 self._cache[ci] = ck
 
                 row_bg = self.SEL_BG if is_highlighted else self.BG_DARK
 
-                padded = _pad(text)
-                self.tft.text(self.font, self._tb(padded), 0, y, self.BODY_FG, row_bg)
+                self._row(text, y, self.BODY_FG, row_bg)
                 if is_highlighted:
                     # Accent bar in the left margin, as Setup and the node list
                     # draw. The tinted row background is the only other cue,
@@ -2156,11 +2225,18 @@ class UI:
                     if has_audio:
                         vpos, vlen = self._marker_span(text, "voice")
                         if vpos >= 0:
-                            vc = self.YELLOW if is_highlighted else self.NEON_GREEN
-                            self.tft.text(self.font, self._tb(text[vpos:vpos + vlen]),
-                                          vpos * CHAR_W, y, vc, row_bg)
-                            if is_highlighted:
-                                self.tft.fill_rect(0, y, 3, CHAR_H, self.NEON_GREEN)
+                            seg = text[vpos:vpos + vlen]
+                            if not audio_ok:
+                                self.tft.text(self.font, self._tb(seg), vpos * CHAR_W, y,
+                                              self.DIM_CYAN, row_bg)
+                                self.tft.fill_rect(vpos * CHAR_W, y + 7,
+                                                   vlen * CHAR_W, 1, self.DIM_CYAN)
+                            else:
+                                vc = self.YELLOW if is_highlighted else self.NEON_GREEN
+                                self.tft.text(self.font, self._tb(seg),
+                                              vpos * CHAR_W, y, vc, row_bg)
+                                if is_highlighted:
+                                    self.tft.fill_rect(0, y, 3, CHAR_H, self.NEON_GREEN)
                 if slen > 0 and status in _status_color:
                     sx = (len(text) - slen) * CHAR_W
                     self.tft.text(self.font, self._tb(text[-slen:]), sx, y, _status_color[status], row_bg)
@@ -2183,6 +2259,8 @@ class UI:
         # Input line drawn by draw() after draw_chat() returns
 
     def draw_input(self):
+        if _pro is not None and self.state == STATE_CHAT:
+            return _pro.draw_chat_input(self)
         inp = self.cmd_buf.decode()
         if inp:
             ik = "> " + inp
@@ -2212,9 +2290,9 @@ class UI:
                 return
             self._cache[INPUT_SLOT] = ik
             self._hint_zones = []
-            self.tft.text(self.font, _pad("> _"), 0, INPUT_Y, self.NEON_GREEN, self.BG_DARK)
+            self._row("> _", INPUT_Y, self.NEON_GREEN, self.BG_DARK)
             if _ts_txt:
-                self.tft.text(self.font, _pad(_ts_txt, 16), 6 * CHAR_W, INPUT_Y,
+                self.tft.text(self.font, _ts_txt[:16], 6 * CHAR_W, INPUT_Y,
                               self.DIM_CYAN, self.BG_DARK)
             elif _show_rec:
                 # The key is Sym+0, printed as a mic on the keycap: show the
@@ -2227,26 +2305,67 @@ class UI:
 
     # --- Image viewer ---
 
+    def _has_image(self, peer, mid):
+        return ((peer, mid) in self._image_cache
+                or (self.on_has_media is not None and bool(self.on_has_media(peer, mid))))
+
+    def _has_audio(self, peer, mid):
+        return ((peer, mid) in self._audio_cache
+                or (self.on_has_media is not None and bool(self.on_has_media(peer, mid))))
+
+    def _get_image(self, peer, mid):
+        cache_key = (peer, mid)
+        data = self._image_cache.get(cache_key)
+        if data is not None:
+            return data
+        if self.on_load_media is not None:
+            res = self.on_load_media(peer, mid)
+            if res is not None and res[0] == "img" and res[1]:
+                data = res[1]
+                self._image_cache[cache_key] = data
+                self._image_cache_order.append(cache_key)
+                while len(self._image_cache_order) > MAX_CACHED_IMAGES:
+                    old_key = self._image_cache_order.pop(0)
+                    self._image_cache.pop(old_key, None)
+                return data
+        return None
+
+    def _get_audio(self, peer, mid):
+        cache_key = (peer, mid)
+        entry = self._audio_cache.get(cache_key)
+        if entry is not None:
+            return entry
+        if self.on_load_media is not None:
+            res = self.on_load_media(peer, mid)
+            if res is not None and res[0] == "aud" and res[1]:
+                entry = (res[1], res[2])
+                self._audio_cache[cache_key] = entry
+                return entry
+        return None
+
     def _chat_open_cursor_media(self):
         """Open the image, or play the voice message, on the highlighted
         chat line: the trackball click and, with an empty composer, Enter."""
+        if self._audio_status and self.on_audio_stop is not None:
+            if self.on_audio_stop():
+                return
         if self.chat_cursor < 0:
             return
         if self.chat_cursor in self._visible_image_lines:
             mid = self._visible_image_lines[self.chat_cursor]
-            if (self.selected_peer, mid) in self._image_cache:
+            if self._has_image(self.selected_peer, mid):
                 self._enter_image_view(mid)
         elif self.chat_cursor in self._visible_audio_lines:
             mid = self._visible_audio_lines[self.chat_cursor]
-            cache_key = (self.selected_peer, mid)
-            if cache_key in self._audio_cache and self.on_audio_play:
-                audio_data, audio_mode = self._audio_cache[cache_key]
-                self.on_audio_play(audio_data, audio_mode)
+            if self.on_audio_play:
+                entry = self._get_audio(self.selected_peer, mid)
+                if entry is not None:
+                    self._playing_mid = (self.selected_peer, mid)
+                    self.on_audio_play(entry[0], entry[1])
 
     def _enter_image_view(self, mid):
         """Enter full-screen image view for the message with this id."""
-        cache_key = (self.selected_peer, mid)
-        jpeg_data = self._image_cache.get(cache_key)
+        jpeg_data = self._get_image(self.selected_peer, mid)
         if jpeg_data is None:
             return  # image expired from cache
         self._viewing_image = jpeg_data
@@ -2860,8 +2979,10 @@ class UI:
                 self._shell_font_idx = (self._shell_font_idx + 1) % len(_SHELL_FONTS)
         sf = self._shell_font
         cols = sf.cols if sf else COLS
-        rows = sf.rows if sf else BODY_ROWS
+        rows = _pro.shell_body_rows(self) if _pro is not None else (sf.rows if sf else BODY_ROWS)
         self._shell_cache = [''] * rows
+        if _pro is not None:
+            self._shell_band_cleared = None
         if self._terminal is not None:
             self._terminal.cols = cols
         if notify and self.on_shell_resize:
@@ -2884,11 +3005,12 @@ class UI:
         self._shell_escape = False
         self._shell_view = 0
         self._shell_menu = False
+        self._shell_quit_armed = False
         self._terminal = None
         import terminal
         sf = self._set_shell_font()
         cols = sf.cols if sf else COLS
-        rows = sf.rows if sf else BODY_ROWS
+        rows = _pro.shell_body_rows(self) if _pro is not None else (sf.rows if sf else BODY_ROWS)
         self._terminal = terminal.Terminal(cols=cols)
         self.state = STATE_SHELL
         self._state_change_ms = time.ticks_ms()
@@ -3196,6 +3318,8 @@ class UI:
         """Find screen: a teal title band continuing the selected tab,
         results (name, hash prefix, age), a count/keys row, and the query on
         the input line. With no results, a centred hint instead."""
+        if _pro is not None:
+            return _pro.draw_find(self)
         q = self._find_q
         ql = q.lower()
         y = BODY_Y + CHAR_H
@@ -3521,6 +3645,7 @@ class UI:
         self.browser_lines = lines
         self.browser_links = links
         self._browser_can_back = can_back
+        self._browser_status_until = 0
         if not self._mono:
             self._expand_image_blocks()   # reassigns self.browser_lines
         else:
@@ -3528,7 +3653,7 @@ class UI:
             self._page_images = {}
         if keep_pos:
             # clamp the preserved scroll to the (possibly changed) content
-            _rows = BODY_ROWS - 1
+            _rows = self._browser_rows()
             self.browser_scroll = max(0, min(self.browser_scroll, max(0, len(self.browser_lines) - _rows)))
         else:
             self.browser_scroll = 0
@@ -3549,6 +3674,7 @@ class UI:
             except Exception:
                 pass
         self.browser_status = None
+        self._browser_status_until = 0
         self.browser_lines = []
         self.browser_links = []
         self._browser_link_sub = 0
@@ -3606,9 +3732,12 @@ class UI:
                 return True
         return False
 
+    def _browser_rows(self):
+        return _pro.BROWSER_ROWS if _pro is not None else (BODY_ROWS - 1)
+
     def _jump_next_link(self):
         """Move the cursor to the next link (stepping across multi-link rows)."""
-        _rows = BODY_ROWS - 1
+        _rows = self._browser_rows()
         lines = self.browser_lines
         if self.browser_cursor >= 0:
             cur_links = self._browser_cursor_links()
@@ -3630,7 +3759,7 @@ class UI:
 
     def _jump_prev_link(self):
         """Move the cursor to the previous link (stepping across multi-link rows)."""
-        _rows = BODY_ROWS - 1
+        _rows = self._browser_rows()
         lines = self.browser_lines
         if self.browser_cursor >= 0:
             cur_links = self._browser_cursor_links()
@@ -3653,7 +3782,7 @@ class UI:
 
     def _browser_page(self, delta):
         """Page the viewport by delta rows, clamped; cursor stays in-window."""
-        _rows = BODY_ROWS - 1
+        _rows = self._browser_rows()
         max_scroll = max(0, len(self.browser_lines) - _rows)
         self.browser_scroll = max(0, min(self.browser_scroll + delta, max_scroll))
         if self.browser_cursor >= _rows:
@@ -3663,13 +3792,17 @@ class UI:
 
     def _browser_goto(self, top):
         """Jump to the top or bottom of the page."""
-        _rows = BODY_ROWS - 1
+        _rows = self._browser_rows()
         self.browser_scroll = 0 if top else max(0, len(self.browser_lines) - _rows)
         self.browser_cursor = -1
         self._browser_link_sub = 0
         self.dirty = True
 
     def _handle_key_browser(self, ch, key):
+        if self.browser_status and self._browser_status_until:
+            self.browser_status = None
+            self._browser_status_until = 0
+            self.dirty = True
         if ch == 0x08:    # Backspace — back, or exit at stack bottom
             self._browser_back()
             return True
@@ -3719,13 +3852,21 @@ class UI:
             self._draw_shell_menu()
             return
         if _pro is not None:
-            _pro.shell_menu_gone(self)    # its band and last row reach past the terminal's rows
+            _pro.shell_menu_gone(self)
+            _pro.draw_shell_chrome(self)
         # Body grid comes from the shell font (64x24 or 80x32); the 8x16
         # tft.text() grid is the fallback when no font module could be loaded.
         sf = self._shell_font
-        rows = sf.rows if sf else BODY_ROWS
         rh = sf.h if sf else CHAR_H
         cols = sf.cols if sf else COLS
+        if _pro is not None:
+            rows = _pro.shell_body_rows(self)
+            y0 = _pro.SHELL_BODY_Y
+            _track_h = _pro.SHELL_DOCK_Y - y0
+        else:
+            rows = sf.rows if sf else BODY_ROWS
+            y0 = BODY_Y
+            _track_h = BODY_ROWS * CHAR_H
         lines = self._terminal.lines if self._terminal else [""]
         n = len(lines)
         mx = max(0, n - rows)
@@ -3737,7 +3878,7 @@ class UI:
             self._shell_cache = [''] * rows
         cache = self._shell_cache
         for i in range(rows):
-            y = BODY_Y + i * rh
+            y = y0 + i * rh
             text = visible[i] if i < len(visible) else ""
             # cache key keys on absolute line index so a scroll shift forces redraw
             key = str(start + i) + "\x00" + text
@@ -3761,12 +3902,15 @@ class UI:
         # Scroll indicator on the right edge (below the navbar), when there's
         # more scrollback than one screen. Drawn after the rows: a composited
         # row blits the full 320px width and would otherwise paint over it.
-        _track_h = BODY_ROWS * CHAR_H
-        self.tft.fill_rect(SBAR_X, BODY_Y, SBAR_W, _track_h, self.BG_DARK)
+        self.tft.fill_rect(SBAR_X, y0, SBAR_W, _track_h, self.BG_DARK)
         if n > rows:
             _bar_h = max(6, _track_h * rows // n)
-            _bar_y = BODY_Y + (n - rows - self._shell_view) * _track_h // n
+            _bar_y = y0 + (n - rows - self._shell_view) * _track_h // n
             self.tft.fill_rect(SBAR_X, _bar_y, SBAR_W, _bar_h, self.DIM_CYAN)
+
+        if _pro is not None:
+            _pro.draw_shell_dock(self)
+            return
 
         # Footer: transient status wins; else the input line (line mode, while
         # typing) or a hint that always advertises how to quit + scroll.
@@ -3805,6 +3949,8 @@ class UI:
 
     def _shell_rows(self):
         """Visible terminal rows for the active shell font (8x16 fallback)."""
+        if _pro is not None:
+            return _pro.shell_body_rows(self)
         return self._shell_font.rows if self._shell_font else BODY_ROWS
 
     def _shell_scroll(self, delta):
@@ -4256,6 +4402,18 @@ class UI:
                     self._cache = [''] * CACHE_ROWS
                     self.dirty = True
                     return True
+                elif self._settings_idx == _SET_SD_CHATS and self._sd_present:  # Save conversations to SD
+                    self._save_chats_sd = not self._save_chats_sd
+                    if self.on_save_chats_sd:
+                        try:
+                            ok = self.on_save_chats_sd(self._save_chats_sd)
+                            if ok is False:
+                                self._save_chats_sd = not self._save_chats_sd
+                        except Exception:
+                            pass
+                    self._cache = [''] * CACHE_ROWS
+                    self.dirty = True
+                    return True
                 elif (12 <= self._settings_idx < 12 + _ADDR_ROWS
                       and self.my_lxma_uri):  # Addr -> its QR code
                     self._settings_page = _SET_QR
@@ -4595,20 +4753,25 @@ class UI:
                    True,
                    True, False, False, False, False, False, False, True, True,
                    False, bool(self.my_lxma_uri)) + (False,) * (len(tail) - 1)
-        # items/subpage are by index; the rows are shown in SETUP_ORDER.
+        # items/subpage are by index; the rows are shown in _setup_order().
         # More rows than the v1 body holds: scroll with the selection.
+        order = self._setup_order()
         rows = BODY_ROWS - 1
         try:
-            pos = SETUP_ORDER.index(self._settings_idx)
+            pos = order.index(self._settings_idx)
         except ValueError:
             pos = 0
         top = max(0, pos - rows + 1)
         for i in range(rows):
             y = BODY_Y + (i + 1) * CHAR_H
-            if top + i < len(SETUP_ORDER):
-                idx = SETUP_ORDER[top + i]
-                line = "  " + items[idx]
-                sub = subpage[idx]
+            if top + i < len(order):
+                idx = order[top + i]
+                if idx == _SET_SD_CHATS:
+                    line = "  Save conversations to SD: " + ("ON" if self._save_chats_sd else "OFF")
+                    sub = False
+                else:
+                    line = "  " + items[idx]
+                    sub = subpage[idx]
                 sel = idx == self._settings_idx
                 editing = sel and self._settings_editing
                 if editing and ":" in line:
@@ -4626,7 +4789,7 @@ class UI:
                 # white on the selected row against the yellow value.
                 label = line[:line.index(":") + 1] if ":" in line else line
                 if sel:
-                    self.tft.text(self.font, self._tb(_pad(line)), 0, y, self.YELLOW, self.SEL_BG)
+                    self._row(line, y, self.YELLOW, self.SEL_BG)
                     self.tft.text(self.font, self._tb(label), 0, y, self.WHITE, self.SEL_BG)
                     self.tft.fill_rect(4, y, 3, CHAR_H,
                                        self.NEON_GREEN if editing else self.NEON_MAG)
@@ -5386,6 +5549,12 @@ class UI:
 
         self.wake_screen(why="ball")
 
+        # Clicking the trackball while voice playback is active cancels
+        # playback immediately from any screen without acting underneath.
+        if click and self._audio_status and self.on_audio_stop is not None:
+            if self.on_audio_stop():
+                return True
+
         # An open RRC panel takes the trackball entirely: scroll the rows,
         # click to act on the highlighted one, no page/tab switching and no
         # scrollback movement underneath it. Both panels behave this way --
@@ -5501,6 +5670,8 @@ class UI:
         elif self.state == STATE_NODES:
             if self._find:
                 self._find_move(-1)
+            elif _pro is not None:
+                _pro.list_step(self, -1)
             elif self.node_tab == TAB_MSG:
                 if self.selected_idx > 0:
                     self.selected_idx -= 1
@@ -5583,6 +5754,8 @@ class UI:
             _rows = LIST_ROWS  # what the list shows (the Pro's rows are taller)
             if self._find:
                 self._find_move(1)
+            elif _pro is not None:
+                _pro.list_step(self, 1)
             elif self.node_tab == TAB_MSG:
                 if self.selected_idx < len(self._peer_keys) - 1:
                     self.selected_idx += 1
@@ -5610,7 +5783,7 @@ class UI:
                 self._settings_scroll_down()
         elif self.state == STATE_BROWSER:
             # Move cursor down; scroll viewport when cursor reaches bottom
-            _rows = BODY_ROWS - 1
+            _rows = self._browser_rows()
             max_scroll = max(0, len(self.browser_lines) - _rows)
             if self.browser_cursor < 0:
                 self.browser_cursor = 0
@@ -5650,14 +5823,15 @@ class UI:
             pass
 
     def _setup_step(self, d):
-        """Move the Setup selection one row along SETUP_ORDER (clamped)."""
+        """Move the Setup selection one row along _setup_order() (clamped)."""
+        order = self._setup_order()
         try:
-            r = SETUP_ORDER.index(self._settings_idx)
+            r = order.index(self._settings_idx)
         except ValueError:
             r = 0
-        if 0 <= r + d < len(SETUP_ORDER):
+        if 0 <= r + d < len(order):
             r += d
-        self._settings_idx = SETUP_ORDER[r]
+        self._settings_idx = order[r]
 
     def _disarm_setup(self):
         """A move or a key other than the confirming Enter drops the arm,
@@ -5970,7 +6144,13 @@ class UI:
         if not e.get("seen") or (name and name != e.get("name")):
             self.dirty = True
         if name:
+            old_name = e.get("name")
             e["name"] = name
+            if tab == TAB_MSG and name != old_name and self.on_peer_name is not None:
+                try:
+                    self.on_peer_name(dest, name)
+                except Exception:
+                    pass
         if rssi is not None:
             e["rssi"] = rssi
         if hops is not None:
@@ -6134,6 +6314,21 @@ class UI:
         if key in self._image_cache_order:
             self._image_cache_order.remove(key)
 
+    def load_chat_history(self, dest_hash, messages, on_media=None):
+        """Restore persisted chat history at boot without bumping unread or
+        firing notifications or write callbacks."""
+        if not messages:
+            return
+        hist = self.chat_history.setdefault(dest_hash, [])
+        for m in messages[-MAX_HISTORY:]:
+            mid = self._next_mid
+            self._next_mid += 1
+            hist.append((bool(m[0]), m[1], m[2], m[3], bool(m[4]), bool(m[5]), mid))
+            if on_media is not None and len(m) > 6 and m[6] is not None:
+                on_media(dest_hash, mid, m[6])
+        while len(hist) > MAX_HISTORY:
+            self._drop_message(dest_hash, hist.pop(0))
+
     def add_chat_message(self, dest_hash, is_mine, text, status=0, image=None, audio=None, audio_mode=None):
         """Add a message to chat history. Returns its id — a handle that stays
         valid while the chat scrolls, which a list position does not."""
@@ -6144,9 +6339,20 @@ class UI:
         has_audio = audio is not None
         mid = self._next_mid
         self._next_mid += 1
-        hist.append((is_mine, text, time.time(), status, has_image, has_audio, mid))
+        ts = time.time()
+        hist.append((is_mine, text, ts, status, has_image, has_audio, mid))
         while len(hist) > MAX_HISTORY:
             self._drop_message(dest_hash, hist.pop(0))
+        if self.on_chat_message is not None:
+            try:
+                pe = self.peers.get(dest_hash)
+                self.on_chat_message(dest_hash, pe.get("name") if pe else None,
+                                     mid, is_mine, text, ts, status,
+                                     has_image, has_audio,
+                                     image=image, audio=audio,
+                                     audio_mode=audio_mode)
+            except Exception:
+                pass
 
         # Cache audio data for replay
         if audio is not None:
@@ -6213,6 +6419,11 @@ class UI:
             return  # aged out of history while the send was in flight
         old = hist[i]
         hist[i] = (old[0], old[1], old[2], status, old[4], old[5], old[6])
+        if self.on_message_status is not None:
+            try:
+                self.on_message_status(dest_hash, mid, status)
+            except Exception:
+                pass
         if self._chat_lines_peer == dest_hash:
             self._invalidate_chat_lines()
         if self.state == STATE_CHAT and self.selected_peer == dest_hash:
@@ -6306,28 +6517,33 @@ class UI:
 
     async def kbd_loop(self):
         """Fast keyboard + trackball polling — independent of drawing."""
+        _tick = 0
         while True:
-            for _ in range(5):  # drain up to 5 keys per cycle
-                key = self.get_key()
-                if key == b'\x00':
-                    break
-                if self.locked:
-                    continue  # keep draining the I2C queue, drop the keys
-                self.note_user_input()
-                if not self._screen_on:
+            # On TFT trackball boards (_pro is None) poll IRQ trackball every
+            # 10 ms while keeping I2C keyboard reads at the original 20 ms rate.
+            if _pro is not None or (_tick & 1) == 0:
+                for _ in range(5):  # drain up to 5 keys per cycle
+                    key = self.get_key()
+                    if key == b'\x00':
+                        break
+                    if self.locked:
+                        continue  # keep draining the I2C queue, drop the keys
+                    self.note_user_input()
+                    if not self._screen_on:
+                        self.wake_screen(why="key")
+                        # Drain remaining keys — first press only wakes
+                        for _ in range(10):
+                            if self.get_key() == b'\x00':
+                                break
+                        break
                     self.wake_screen(why="key")
-                    # Drain remaining keys — first press only wakes
-                    for _ in range(10):
-                        if self.get_key() == b'\x00':
-                            break
-                    break
-                self.wake_screen(why="key")
-                self.handle_key(key)
+                    self.handle_key(key)
+            _tick += 1
             if (self._irq_up or self._irq_down or self._irq_left or self._irq_right
                     or self._irq_click or self._irq_long_click):
                 self.note_user_input()
             self.handle_trackball()
-            await asyncio.sleep_ms(10 if self._stroke_down else 20)
+            await asyncio.sleep_ms(10 if (self._stroke_down or _pro is None) else 20)
 
     async def gui_loop(self, spi_acquire_display, spi_release_display):
         """Drawing + input loop. kbd_loop handles fast polling separately."""
@@ -6343,6 +6559,14 @@ class UI:
 
         while True:
             now = time.ticks_ms()
+
+            # Auto-dismiss transient browser error notices (e.g. "bad link")
+            if (self.browser_status and self._browser_status_until
+                    and time.ticks_diff(now, self._browser_status_until) >= 0):
+                self.browser_status = None
+                self._browser_status_until = 0
+                self.dirty = True
+                self.note_user_input()
 
             # Screen timeout: turn off after inactivity (0 = never), unless
             # something the user is waiting on is in progress.
@@ -6387,6 +6611,9 @@ class UI:
                 if self._panel_flush_async is not None:
                     if self.state == STATE_CHAT:
                         self.draw_input()
+                    elif self.state == STATE_RRC_CHAT and not self._rrc_panel and _pro is not None:
+                        import rrc_ui
+                        _pro.draw_rrc_composer(self, rrc_ui._hashed(self._rrc_room))
                     else:
                         self.draw()
                     await self._flush_async()
@@ -6394,25 +6621,33 @@ class UI:
                     spi_acquire_display()
                     if self.state == STATE_CHAT:
                         self.draw_input()
+                    elif self.state == STATE_RRC_CHAT and not self._rrc_panel:
+                        import rrc_ui
+                        rrc_ui._draw_composer(self)
                     else:
                         self.draw()
                     self._flush()
                     spi_release_display()
+                if self._input_dirty:
+                    continue
             elif self._redraw_due(now):
                 if self._panel_flush_async is not None:
                     self.draw()
                     await self._flush_async()
+                    self._last_draw = time.ticks_ms()
                 else:
+                    self._last_draw = now
                     spi_acquire_display()
                     self.draw()
                     self._flush()
                     spi_release_display()
-                self._last_draw = time.ticks_ms()
 
-            # A background redraw waiting out BG_REDRAW_MS is not worth a
-            # 10 ms spin; the idle cadence serves it within 100 ms of due.
-            await asyncio.sleep_ms(10 if (self._input_dirty or (self.dirty and (
-                self._user_redraw or _pro is None))) else 100)
+            # Poll at 10 ms while the user is actively typing/tapping (within
+            # 2.5 s of input) so the first keystroke never waits out a 100 ms
+            # idle sleep; drop back to 100 ms when idle on e-ink.
+            _active = time.ticks_diff(now, self._last_activity) < 2500
+            await asyncio.sleep_ms(10 if (_pro is None or _active or self._input_dirty or (
+                self.dirty and self._user_redraw)) else 100)
 
     async def battery_loop(self, spi_acquire_display, spi_release_display):
         """Update battery reading every 10s, only redraw if changed."""

@@ -132,11 +132,11 @@ def test_settings_bar_and_chat_footer_record_zones():
     g.on_record_start = lambda: None
     g.draw_input()
     z = g._hint_zones
-    check("empty chat footer: mic and back", [k for _, _, _, k in z] == [b'0', b'\x08'], repr(z))
+    check("empty chat footer: mic pill zone", [k for _, _, _, k in z] == [b'0'], repr(z))
     g.cmd_buf = bytearray(b"hi")
     g._cache[ui.INPUT_SLOT] = ''
     g.draw_input()
-    check("typing replaces the hints with the draft: no zones", g._hint_zones == [], repr(g._hint_zones))
+    check("typing replaces mic with dedicated send pill zone", [k for _, _, _, k in g._hint_zones] == ["send"], repr(g._hint_zones))
 
 
 import touch_ui  # noqa: E402
@@ -339,7 +339,7 @@ def test_controller_stamps_layout_changes():
     c.event((DOWN, 100, nrow_y(3), 2700))
     c.event((UP, 100, nrow_y(3), 2800))
     settle(g)
-    check("a tap on the frame the user can see counts", g.selected_idx == 4 + 3, str(g.selected_idx))
+    check("a tap on the frame the user can see counts", g.selected_idx == 4 + 2, str(g.selected_idx))
 
 
 def test_controller_long_press_and_dark_screen():
@@ -394,8 +394,10 @@ def test_controller_swallows_ui_errors():
 # --- Pro layout: node list rows, the ... column, the sheet --------------------
 
 def nrow_y(i):
-    """Centre of node-list row i on the Pro layout (32 px rows from y 42)."""
-    return 42 + i * 32 + 16
+    """Centre of visible MSG row i (1-based real entry index: 1..5 on Concept 3's
+    44 px rows starting at NODE_Y = 54)."""
+    slot = max(0, i - 1)
+    return 54 + slot * 44 + 22
 
 
 def test_one_tap_opens_a_row():
@@ -414,49 +416,47 @@ def test_one_tap_opens_a_row():
 
 def test_tap_beyond_list_end_is_ignored():
     g = with_peers(3)
-    check("a tap on row 5 of a 3-row list does nothing", tap(g, 100, nrow_y(5)) is False)
+    check("a tap on slot 5 of a 3-row list does nothing", tap(g, 100, nrow_y(5)) is False)
     settle(g)
     check("selection unchanged", g.selected_idx == 0)
     g = with_peers(0)
-    check("a tap under the + New row of an empty list does nothing", tap(g, 100, nrow_y(1)) is False)
+    check("a tap in the empty list canvas does nothing", tap(g, 100, nrow_y(1)) is False)
 
 
 def test_dots_column_opens_the_sheet():
+    # Concept 3 removes the '...' column; tapping anywhere across a row opens it
+    # directly, while long-press opens the row actions sheet.
     g = with_peers(6)
     opened = []
-    g._enter_chat = lambda: opened.append(1)
-    check("tap the ... of row 2", tap(g, 225, nrow_y(2)) is True)
+    g._enter_chat = lambda: opened.append(g.selected_idx)
+    check("tap near right edge of row 2 opens it (no ... column)", tap(g, 225, nrow_y(2)) is True)
     settle(g)
-    check("it selects the row and opens the sheet, not the chat",
-          g.selected_idx == 2 and g._sheet == ui.TAB_MSG and opened == [], "%d %r %r" % (g.selected_idx, g._sheet, opened))
-    import ui_pro
-    ui_pro.sheet_close(g)
-    check("the ... of the already-selected row opens the sheet too",
-          tap(g, 225, nrow_y(2)) is True and g._sheet == ui.TAB_MSG and opened == [])
+    check("it selects and opens the chat, not the sheet",
+          g.selected_idx == 2 and g._sheet is None and opened == [2], "%d %r %r" % (g.selected_idx, g._sheet, opened))
 
 
 def test_top_row_tap_and_dots_open_lookup_and_long_press_does_nothing():
-    print("the + New row")
+    print("the floating + New / Menu dock")
+    import ui_pro
     for tab in (ui.TAB_MSG, ui.TAB_NET, ui.TAB_SSH, ui.TAB_RRC):
-        for x, where in ((100, "the row"), (225, "the dots column")):
-            g = with_peers(3)
-            del g._enter_chat             # the real one, not with_peers' stub
-            g.node_tab = tab
-            g.on_contact_snapshot = lambda t: []
-            check("tab %d: a tap on %s is accepted" % (tab, where), tap(g, x, nrow_y(0)) is True)
-            settle(g)
-            check("...and opens Lookup, no sheet", g._find is True and g._sheet is None, "%r %r" % (g._find, g._sheet))
-            check("...and stays on the node list", g.state == ui.STATE_NODES)
+        g = with_peers(3)
+        del g._enter_chat
+        g.node_tab = tab
+        g.on_contact_snapshot = lambda t: []
+        ui_pro.draw_toolbar(g)
+        check("tab %d: a tap on the + New dock pill is accepted" % tab, tap(g, 90, 296) is True)
+        settle(g)
+        check("...and opens Lookup, no sheet", g._find is True and g._sheet is None, "%r %r" % (g._find, g._sheet))
+        check("...and stays on the node list", g.state == ui.STATE_NODES)
         g = with_peers(3)
         g.node_tab = tab
-        check("tab %d: a long press on it is not taken" % tab,
-              touch_ui.handle(g, (LONG, 100, nrow_y(0), 0, 200000), 0) is False)
-        settle(g)
-        check("...opens no sheet and no Lookup", g._sheet is None and g._find is False)
-    g = with_peers(3)
-    g.selected_idx = 2
-    touch_ui.handle(g, (LONG, 100, nrow_y(0), 0, 200000), 0)
-    check("...and leaves the cursor on its row", g.selected_idx == 2, str(g.selected_idx))
+        ui_pro.draw_toolbar(g)
+        check("tab %d: a tap on the Menu dock pill opens the compact Menu sheet" % tab,
+              tap(g, 206, 296) is True and g._sheet == "menu", repr(g._sheet))
+        y0, n = ui_pro.sheet_rect(g)
+        seen = keys_pressed(g)
+        check("...tapping Setup in Menu sheet presses 's' and closes",
+              n == 2 and tap(g, 100, y0 + 32 + 10) is True and seen == [b's'] and g._sheet is None, repr((n, seen, g._sheet)))
 
 
 def test_long_press_opens_the_sheet():
@@ -465,7 +465,7 @@ def test_long_press_opens_the_sheet():
     check("selects it and opens the sheet", g.selected_idx == 4 and g._sheet == ui.TAB_MSG)
     g = with_peers(2)
     check("a long press below the last row does nothing",
-          touch_ui.handle(g, (LONG, 100, nrow_y(6), 0, 200000), 0) is False and g._sheet is None)
+          touch_ui.handle(g, (LONG, 100, nrow_y(5), 0, 200000), 0) is False and g._sheet is None)
 
 
 def test_sheet_taps():
@@ -641,8 +641,13 @@ def test_image_viewer():
 
 # --- Task 6: setup, find, shell, rrc -----------------------------------------
 
-def srow(i):
-    return 42 + 32 * i + 16
+def srow(g, target_idx):
+    """Middle y of Setup row `target_idx` in Concept 3's active category."""
+    _, rects, _, _, _, _, _, _, _ = ui._pro.setup_row_rects(g)
+    for ry, rh, sidx in rects:
+        if sidx == target_idx:
+            return ry + rh // 2
+    raise AssertionError("sidx %d not in active Setup category rects %r" % (target_idx, rects))
 
 
 def mksetup(idx=0, scroll=0):
@@ -650,77 +655,83 @@ def mksetup(idx=0, scroll=0):
     g._settings_page = ui._SET_MAIN
     g._settings_idx = idx
     g._settings_scroll = scroll
+    g._setup_cat_scroll = 0
     return g
 
 
 def test_setup():
-    print("setup (Pro layout)")
+    print("setup (Pro Concept 3 layout)")
+    P = ui._pro
     g = mksetup()
     seen = keys_pressed(g)
     check("the Pro's rows are in the agreed order",
-          ui._pro.SETUP_IDX == (0, 1, 3, 10, 9, 4, 5, ui._SET_HAPTICS, 6, 7, 8, 11, 2, 12, 14), repr(ui._pro.SETUP_IDX))
-    check("tap row 5 is accepted", tap(g, 100, srow(5)) is True)
-    check("it selects at once (Volume, idx 4)", g._settings_idx == 4, str(g._settings_idx))
+          P.SETUP_IDX == (0, 1, 3, 10, 9, 4, 5, ui._SET_HAPTICS, 6, 7, 8, 11, 2, 12, 14), repr(P.SETUP_IDX))
+    # Category pills switch between Radio (0), Device (1), ID (2)
+    check("tap Device category pill switches to Device (Volume, idx 4)",
+          tap(g, 120, P.SETUP_CAT_Y + 10) is True and g._settings_idx == 4 and P.setup_cat(g) == 1, str(g._settings_idx))
+    check("tap ID category pill switches to ID (Name, idx 2)",
+          tap(g, 190, P.SETUP_CAT_Y + 10, t=210000) is True and g._settings_idx == 2 and P.setup_cat(g) == 2, str(g._settings_idx))
+    check("tap Radio category pill switches back to Radio (WiFi, idx 0)",
+          tap(g, 40, P.SETUP_CAT_Y + 10, t=220000) is True and g._settings_idx == 0 and P.setup_cat(g) == 0, str(g._settings_idx))
     g2 = mksetup()
-    tap(g2, 100, srow(3))
-    check("row 3 is LoRa cfg (idx 10)", g2._settings_idx == 10, str(g2._settings_idx))
-    tap(g2, 100, srow(2))
-    check("row 2 is LoRa (idx 3)", g2._settings_idx == 3, str(g2._settings_idx))
+    tap(g2, 100, srow(g2, 10))
+    check("row LoRa cfg selects idx 10", g2._settings_idx == 10, str(g2._settings_idx))
+    tap(g2, 100, srow(g2, 3), t=230000)
+    check("row LoRa selects idx 3", g2._settings_idx == 3, str(g2._settings_idx))
     g2.set_backbone_state("no_server", "home", "")
-    it = ui._pro.setup_items(g2)
+    it = P.setup_items(g2)
     check("the Pro's WiFi row shows the state, no ip, no marker", it[0][1] == "home, no server" and it[0][2] is False, repr(it[0]))
     g2.set_backbone_state("off", "", "")
-    it = ui._pro.setup_items(g2)
+    it = P.setup_items(g2)
     check("...off: 'off' with the scan marker", it[0][1] == "off" and it[0][2] is True, repr(it[0]))
-    settle(g)
-    check("and acts, with one tap (Enter)", seen == [b'\r'], repr(seen))
-    g = mksetup(idx=12, scroll=7)
+    # Tap a row in ID tab (Id, idx 14)
+    g = mksetup(idx=12)
     seen = keys_pressed(g)
-    tap(g, 100, srow(7))
+    tap(g, 100, srow(g, 14))
     settle(g)
-    check("rows map through the shown idx list: the last row is Id (idx 14)", g._settings_idx == 14 and seen == [b'\r'],
+    check("ID tab: tapping Id selects idx 14 and acts", g._settings_idx == 14 and seen == [b'\r'],
           "%d %r" % (g._settings_idx, seen))
-    g = mksetup(idx=6, scroll=7)
-    tap(g, 100, 42 + 32 * 7 + 31)
-    check("the last pixel line of the last row is still that row, not the footer", g._settings_idx == 14, str(g._settings_idx))
+    # QR hint pill on ID tab opens Addr (idx 12)
+    g = mksetup(idx=2)
+    g.my_lxma_uri = "lxma://test"
+    seen = keys_pressed(g)
+    tap(g, 120, 238)
+    settle(g)
+    check("ID tab: tapping QR hint pill opens Addr QR", g._settings_idx == 12 and seen == [b'\r'], "%d %r" % (g._settings_idx, seen))
     g = mksetup(idx=3)
     g.set_backbone_state("up", "home", "")
     seen = keys_pressed(g)
-    check("WiFi while connected: the first tap is accepted", tap(g, 100, srow(0)) is True and g._settings_idx == 0)
+    check("WiFi while connected: the first tap is accepted", tap(g, 100, srow(g, 0)) is True and g._settings_idx == 0)
     settle(g)
     check("...but only selects (a click there disconnects)", seen == [], repr(seen))
-    tap(g, 100, srow(0), t=300000)
+    tap(g, 100, srow(g, 0), t=300000)
     settle(g)
     check("a second tap on it acts", seen == [b'\r'], repr(seen))
     g = mksetup(idx=3)
     seen = keys_pressed(g)
-    tap(g, 100, srow(0))
+    tap(g, 100, srow(g, 0))
     settle(g)
     check("WiFi while offline acts on one tap (it opens the scan)", seen == [b'\r'], repr(seen))
     g = mksetup(idx=4)
     adj = []
     g._settings_adjust = lambda d: adj.append(d)
     check("swipe right on the selected row steps it up",
-          touch_ui.handle(g, (SWIPE, 60, srow(5), 1, 200000), 0) is True and adj == [1], repr(adj))
+          touch_ui.handle(g, (SWIPE, 60, srow(g, 4), 1, 200000), 0) is True and adj == [1], repr(adj))
     check("a swipe on another row does nothing",
-          touch_ui.handle(g, (SWIPE, 60, srow(6), 1, 200000), 0) is False and adj == [1])
-    g = mksetup(idx=3)
-    touch_ui.handle(g, (DRAG, 100, 100, 2, 300000), 0)
+          touch_ui.handle(g, (SWIPE, 60, srow(g, 5), 1, 200000), 0) is False and adj == [1])
+    # Device tab with SD card (8 items, 7 visible -> scrolls 1 row)
+    g = mksetup(idx=4)
+    g._sd_present = True
+    touch_ui.handle(g, (DRAG, 100, 150, 2, 300000), 0)
     settle(g)
-    check("finger down at the top of Setup: nothing moves", g._settings_idx == 3 and g._settings_scroll == 0)
-    touch_ui.handle(g, (DRAG, 100, 100, -1, 300000), 0)
+    check("finger down at the top of Device: nothing moves", g._settings_idx == 4 and g._setup_cat_scroll == 0)
+    touch_ui.handle(g, (DRAG, 100, 150, -1, 300000), 0)
     settle(g)
-    check("a drag of one 16 px step is half a row: nothing yet", g._settings_idx == 3, str(g._settings_idx))
-    touch_ui.handle(g, (DRAG, 100, 100, -1, 300000), 0)
+    check("a drag of one 16 px step is half a row: nothing yet", g._settings_idx == 4, str(g._settings_idx))
+    touch_ui.handle(g, (DRAG, 100, 150, -1, 300000), 0)
     settle(g)
     check("the second step scrolls one row, the highlight keeps its screen row",
-          g._settings_scroll == 1 and g._settings_idx == ui._pro.SETUP_IDX[3], "%d %d" % (g._settings_scroll, g._settings_idx))
-    touch_ui.handle(g, (FLICK, 100, 100, -1, 400000), 0)
-    settle(g)
-    _max = len(ui._pro.SETUP_IDX) - ui._pro.SETUP_ROWS
-    check("a flick up pages seven rows (clamped to the end)",
-          g._settings_scroll == min(_max, 1 + 7) and g._settings_idx == ui._pro.SETUP_IDX[3 + g._settings_scroll - 1],
-          "%d %d" % (g._settings_scroll, g._settings_idx))
+          g._setup_cat_scroll == 1 and g._settings_idx == 5, "%d %d" % (g._setup_cat_scroll, g._settings_idx))
     seen = keys_pressed(g)
     check("header tap goes back", tap(g, 30, 30) is True and seen == [b'\x1b'], repr(seen))
     del seen[:]
@@ -734,22 +745,23 @@ def test_setup():
 
 
 def test_find():
-    print("find")
+    print("find (Concept 3)")
+    P = ui._pro
     g = with_peers(3)
     g._find = True
-    g._find_res = [("n%d" % i, bytes([i]) * 16) for i in range(5)]
+    g._find_res = [("n%d" % i, bytes([i]) * 16) for i in range(4)]
     g._find_sel = 0
     g._find_scroll = 0
     picked = []
     g._find_pick = lambda: picked.append(g._find_sel)
-    f0 = 58                                              # two-line result rows on the Pro
-    check("one tap on result 2 selects it", tap(g, 100, f0 + 2 * 32 + 16) is True and g._find_sel == 2, str(g._find_sel))
+    f0, fh = P.FIND_Y, P.FIND_ROW_H
+    check("one tap on result 2 selects it", tap(g, 100, f0 + 2 * fh + 20) is True and g._find_sel == 2, str(g._find_sel))
     settle(g)
     check("...and picks it", picked == [2], repr(picked))
     n = len(picked)
-    check("a tap past the last result does nothing", tap(g, 100, f0 + 5 * 32 + 16, t=300000) is False and len(picked) == n)
+    check("a tap past the last result does nothing", tap(g, 100, f0 + 4 * fh + 20, t=300000) is False and len(picked) == n)
     g._find_scroll = 2
-    tap(g, 100, f0 + 1 * 32 + 16, t=400000)
+    tap(g, 100, f0 + 1 * fh + 20, t=400000)
     settle(g)
     check("rows follow the list's scroll", g._find_sel == 3 and picked[-1] == 3, "%d %r" % (g._find_sel, picked))
     g._find_res = [("n%d" % i, bytes([i]) * 16) for i in range(10)]
@@ -763,7 +775,8 @@ def test_find():
     touch_ui.handle(g, (DRAG, 100, 150, -1, 500000), 0)
     settle(g)
     check("finger up 32 px scrolls one row", g._find_scroll == 1 and g._find_sel == 1, "%d %d" % (g._find_scroll, g._find_sel))
-    check("Find's own tab is inert while Find is open", tap(g, 20, ui.BODY_Y + 4) is False and g._find is True and g.node_tab == ui.TAB_MSG)
+    check("header '< New chat' tap closes Find", tap(g, 40, 30, t=600000) is True and g._find is False)
+    g._find = True
     check("edge swipe closes Find", touch_ui.handle(g, (BACK, 5, 150, 0, 200000), 0) is True and g._find is False)
 
 
@@ -782,23 +795,35 @@ def test_shell():
     check("...through the click path", opened == [1], repr(opened))
     check("a tap on the terminal does nothing", tap(g, 100, 150) is False)
     check("back does not leave a live shell", touch_ui.handle(g, (BACK, 5, 150, 0, 200000), 0) is False)
+    P = ui._pro
+    g._shell_menu = False
+    g._shell_input = bytearray()
+    g._shell_line_mode = False
+    P.draw_shell_dock(g)
+    left = []
+    g._leave_shell = lambda *a: left.append(1)
+    check("dock: Quit first tap arms Quit? and does not leave",
+          tap(g, 195, 298) is True and getattr(g, "_shell_quit_armed", False) is True and left == [])
+    check("dock: Quit second tap leaves session",
+          tap(g, 195, 298, t=250000) is True and left == [1])
     g._shell_menu = True
     g._shell_menu_idx = 0
     sent = []
     g._shell_menu_exec = lambda: sent.append(g._shell_menu_idx)
-    m0 = 42                                              # two-line menu rows on the Pro
-    check("menu: one tap on item 2 selects and sends it", tap(g, 100, m0 + 2 * 32 + 16) is True and g._shell_menu_idx == 2 and sent == [2],
+    m0 = P.CTRL_MENU_Y
+    mh = P.CTRL_ROW_H
+    check("menu: one tap on item 2 selects and sends it", tap(g, 100, m0 + 2 * mh + 15) is True and g._shell_menu_idx == 2 and sent == [2],
           "%d %r" % (g._shell_menu_idx, sent))
-    g._shell_menu_idx = 8                                # past the window: it scrolls to keep the cursor in
-    top = ui._pro.shell_menu_top(g)
-    tap(g, 100, m0 + 0 * 32 + 16, t=300000)
-    check("menu: rows follow the window", top == 1 and sent[-1] == 1, "%d %r" % (top, sent))
+    g._shell_menu_idx = 8                                # past the 7-row window: top becomes 2
+    top = P.shell_menu_top(g)
+    tap(g, 100, m0 + 0 * mh + 15, t=300000)
+    check("menu: rows follow the window", top == 2 and sent[-1] == 2, "%d %r" % (top, sent))
     quit_i = [k for k, it in enumerate(ui._SHELL_CTRL_ITEMS) if it[1] == "quit"][0]
-    g._shell_menu_idx = 10                               # window 3..10: Quit shell is row quit_i - 3
+    g._shell_menu_idx = 10                               # window 4..10: Quit shell is row quit_i - 4
     n = len(sent)
-    check("menu: Quit shell only selects on the first tap", tap(g, 100, m0 + (quit_i - 3) * 32 + 16, t=400000) is True
+    check("menu: Quit shell only selects on the first tap", tap(g, 100, m0 + (quit_i - 4) * mh + 15, t=400000) is True
           and g._shell_menu_idx == quit_i and len(sent) == n, repr(sent))
-    tap(g, 100, m0 + (quit_i - ui._pro.shell_menu_top(g)) * 32 + 16, t=500000)
+    tap(g, 100, m0 + (quit_i - P.shell_menu_top(g)) * mh + 15, t=500000)
     check("menu: the second tap on it quits", sent[-1] == quit_i and len(sent) == n + 1, repr(sent))
     g._shell_menu_idx = 0
     g._menu_top = 0
@@ -812,7 +837,7 @@ def test_shell():
     check("menu: finger up 32 px scrolls one row", g._menu_top == 1 and g._shell_menu_idx == 1, "%d %d" % (g._menu_top, g._shell_menu_idx))
     touch_ui.handle(g, (FLICK, 100, 150, -1, 600000), 0)
     settle(g)
-    _max = len(ui._SHELL_CTRL_ITEMS) - ui._pro.MENU_ROWS
+    _max = len(ui._SHELL_CTRL_ITEMS) - P.CTRL_MENU_ROWS
     check("menu: a flick up stops at the end, no wrap", g._menu_top == _max and g._shell_menu_idx == _max, "%d %d" % (g._menu_top, g._shell_menu_idx))
     check("menu: a tap on its '< Control keys' band closes it", tap(g, 60, 30, t=700000) is True and g._shell_menu is False)
     g._shell_menu = True
@@ -852,44 +877,46 @@ def test_rrc():
     g._rrc_panel_kind = "rooms"
     g._rrc_rooms = [("mesh", "chatter"), ("ops", "operators"), ("bg", "bg")]
     g._rrc_list_seen = True
-    g._rrc_panel_idx = 0
+    g._rrc_panel_idx = 1
     g._rrc_panel_scroll = 0
     clicked = []
     orig_click = rrc_ui.panel_click
     rrc_ui.panel_click = lambda u: clicked.append(u._rrc_panel_idx) or True
+    P = ui._pro
     try:
-        px = rrc_ui.PANEL_X + 40
-        r0 = rrc_ui.PANEL_Y + 22                       # 32 px rows on the Pro
-        check("panel: one tap on row 2 selects it and acts", tap(g, px, r0 + 2 * 32 + 16) is True
+        px = 100
+        r0 = P.RRC_PANEL_TOP
+        rh = P.RRC_ROOM_ROW_H
+        check("panel: one tap on room card 2 selects it and acts", tap(g, px, r0 + 1 * rh + 20) is True
               and g._rrc_panel_idx == 2 and clicked == [2], "%d %r" % (g._rrc_panel_idx, clicked))
-        check("panel: the last pixel line of a row is that row", tap(g, px, r0 + 31, t=300000) is True and clicked == [2, 0], repr(clicked))
+        check("panel: the last pixel line of room card 0 is room 1", tap(g, px, r0 + rh - 1, t=300000) is True and clicked == [2, 1], repr(clicked))
         n = len(clicked)
-        check("panel: a tap on the title band does nothing", tap(g, px, rrc_ui.PANEL_Y + 8, t=400000) is False
-              and g._rrc_panel is True and len(clicked) == n)
-        check("panel: a tap on the foot band does nothing", tap(g, px, rrc_ui.PANEL_Y + rrc_ui.PANEL_H - 10, t=500000) is False
-              and g._rrc_panel is True and len(clicked) == n)
-        check("panel: a tap on an empty slot does nothing (4 rows, 5 slots)", tap(g, px, r0 + 4 * 32 + 16, t=600000) is False
+        check("panel: a tap on an empty slot does nothing (3 rooms, 5 slots)", tap(g, px, r0 + 3 * rh + 20, t=600000) is False
               and len(clicked) == n)
+        check("panel: tapping + Join room in dock opens join prompt",
+              tap(g, 80, 296, t=650000) is True and g._rrc_panel is False and g._rrc_prompt is True)
+        g._rrc_prompt = False
+        g._rrc_panel = True
     finally:
         rrc_ui.panel_click = orig_click
     g._rrc_rooms = [("r%d" % k, "") for k in range(12)]
-    g._rrc_panel_idx = 0
+    g._rrc_panel_idx = 1
     g._rrc_panel_scroll = 0
     touch_ui.handle(g, (DRAG, px, 150, 2, 700000), 0)
     settle(g)
-    check("panel: finger down at the top: nothing moves", g._rrc_panel_scroll == 0 and g._rrc_panel_idx == 0)
+    check("panel: finger down at the top: nothing moves", g._rrc_panel_scroll == 0 and g._rrc_panel_idx == 1)
     touch_ui.handle(g, (DRAG, px, 150, -1, 700000), 0)
     settle(g)
     check("panel: a 16 px drag is half a row", g._rrc_panel_scroll == 0, str(g._rrc_panel_scroll))
     touch_ui.handle(g, (DRAG, px, 150, -1, 700000), 0)
     settle(g)
-    check("panel: the second step scrolls one row", g._rrc_panel_scroll == 1 and g._rrc_panel_idx == 1, "%d %d" % (g._rrc_panel_scroll, g._rrc_panel_idx))
-    g._rrc_panel_idx = 0
+    check("panel: the second step scrolls one row", g._rrc_panel_scroll == 1 and g._rrc_panel_idx == 2, "%d %d" % (g._rrc_panel_scroll, g._rrc_panel_idx))
+    g._rrc_panel_idx = 1
     g._rrc_panel_scroll = 0
     touch_ui.handle(g, (FLICK, px, 150, -1, 800000), 0)
     settle(g)
-    _pg = rrc_ui.PANEL_ROWS - 1
-    check("panel: a flick up pages a screen less one", g._rrc_panel_scroll == _pg and g._rrc_panel_idx == _pg,
+    _pg = (P.RRC_PANEL_BOT - P.RRC_PANEL_TOP) // P.RRC_ROOM_ROW_H - 1
+    check("panel: a flick up pages a screen less one", g._rrc_panel_scroll == _pg and g._rrc_panel_idx == _pg + 1,
           "%d %d" % (g._rrc_panel_scroll, g._rrc_panel_idx))
     k0 = touch_ui.layout_key(g)
     g._rrc_rooms = [("x%d" % k, "") for k in range(12)]
@@ -898,10 +925,13 @@ def test_rrc():
     g._rrc_rooms = g._rrc_rooms + [("late", "")]
     check("...and so is it growing", touch_ui.layout_key(g) != k1)
     g._rrc_rooms = [("mesh", "chatter"), ("ops", "operators"), ("bg", "bg")]
-    g._rrc_panel_idx = 0
+    g._rrc_panel_idx = 1
     g._rrc_panel_scroll = 0
-    check("panel: a tap outside the box closes it",
-          tap(g, 120, rrc_ui.PANEL_Y + rrc_ui.PANEL_H + 20) is True and g._rrc_panel is False)
+    check("panel: tapping Back pill in dock closes it",
+          tap(g, 200, 296) is True and g._rrc_panel is False)
+    g._rrc_panel = True
+    check("panel: tapping '< Rooms' header closes it",
+          tap(g, 40, 30, t=900000) is True and g._rrc_panel is False)
     g._rrc_panel = True
     check("panel: back closes it", touch_ui.handle(g, (BACK, 5, 150, 0, 200000), 0) is True and g._rrc_panel is False)
     g = mkui(ui.STATE_RRC_CHAT)
@@ -1226,13 +1256,13 @@ def test_lora_and_radio_pages_drag():
     g._settings_adjust = lambda d: adj.append(d)
     seen = keys_pressed(g)
     check("Setup: an edge swipe that starts on the selected row steps its value",
-          touch_ui.handle(g, (BACK, 5, srow(5), 0, 200000), 0) is True and adj == [1] and seen == [], "%r %r" % (adj, seen))
+          touch_ui.handle(g, (BACK, 5, srow(g, 4), 0, 200000), 0) is True and adj == [1] and seen == [], "%r %r" % (adj, seen))
     check("Setup: an edge swipe elsewhere is back",
-          touch_ui.handle(g, (BACK, 5, srow(6), 0, 200000), 0) is True and seen == [b'\x1b'], repr(seen))
+          touch_ui.handle(g, (BACK, 5, srow(g, 5), 0, 200000), 0) is True and seen == [b'\x1b'], repr(seen))
 
 
 def test_tab_tap_leaves_find():
-    print("a tab tap leaves Lookup")
+    print("header tap leaves Lookup (Concept 3)")
     def lookup(q=""):
         g = with_peers(3)
         g._find = True
@@ -1242,19 +1272,16 @@ def test_tab_tap_leaves_find():
         g._find_q = q
         g._cache = ["kept"] * len(g._cache)
         return g
-    tab_y = 30
+    hdr_y = 30
     g = lookup()
-    check("a tap on another tab switches to it", tap(g, 100, tab_y) is True and g.node_tab == ui.TAB_NET, str(g.node_tab))
-    check("...and Lookup is closed", g._find is False)
+    check("a tap on '< New chat' closes Lookup", tap(g, 40, hdr_y) is True and g._find is False)
     check("...its snapshot freed", g._find_snap == [] and g._find_res == [])
     check("...and the screen repainted", g.dirty is True and g._cache[2] == "")
     g = lookup("6335")
-    check("a typed query does not block the tab", tap(g, 200, tab_y) is True and g.node_tab == ui.TAB_RRC and g._find is False, str(g.node_tab))
-    g = lookup("6335")
-    check("a tap on Lookup's own tab does nothing", tap(g, 20, tab_y) is False and g._find is True and g._find_q == "6335")
+    check("a typed query does not block header back", tap(g, 40, hdr_y) is True and g._find is False)
     g = lookup()
-    check("listening for an address: a tab tap ends it too",
-          [setattr(g, "_find_listen", "on"), tap(g, 100, tab_y)][1] is True and g._find is False and g._find_listen is None, repr(g._find_listen))
+    check("listening for an address: header back ends it too",
+          [setattr(g, "_find_listen", "on"), tap(g, 40, hdr_y)][1] is True and g._find is False and g._find_listen is None, repr(g._find_listen))
     g = lookup()
     seen = keys_pressed(g)
     check("the clock does not open Setup over Lookup, or change tab",
@@ -1460,9 +1487,10 @@ def test_row_edges():
     opened = []
     g._enter_chat = lambda: opened.append(g.selected_idx)
     pressed = keys_pressed(g)
-    check("the last pixel line of row 7 is still row 7", tap(g, 100, 297) is True and g.selected_idx == 7, str(g.selected_idx))
+    # 5 MSG rows of 44 px from y=54: row 5 spans y=230..273; dock starts at y=276
+    check("the last pixel line of row 5 (y=273) is still row 5", tap(g, 100, 273) is True and g.selected_idx == 5, str(g.selected_idx))
     settle(g)
-    check("...and not the toolbar", opened == [7] and pressed == [], repr((opened, pressed)))
+    check("...and not the dock", opened == [5] and pressed == [], repr((opened, pressed)))
     g = with_peers(4)
     opened = []
     g._enter_chat = lambda: opened.append(g.selected_idx)
@@ -1470,8 +1498,7 @@ def test_row_edges():
     settle(g)
     check("x 215 opens the row", opened == [1] and g._sheet is None, repr(opened))
     g = with_peers(4)
-    tap(g, 216, nrow_y(1))
-    check("x 216 opens the sheet", g._sheet is not None)
+    check("long press opens the row sheet", touch_ui.handle(g, (LONG, 100, nrow_y(1), 0, 200000), 0) is True and g._sheet == ui.TAB_MSG)
 
 
 def test_chat_layout_key_at_the_history_cap():
@@ -1497,70 +1524,70 @@ def test_setup_guards():
     g = mksetup(idx=0)
     g.set_backbone_state("up", "home", "")
     seen = keys_pressed(g)
-    check("Setup just opened, backbone up: one tap on WiFi does not disconnect", tap(g, 100, srow(0)) is True)
+    check("Setup just opened, backbone up: one tap on WiFi does not disconnect", tap(g, 100, srow(g, 0)) is True)
     settle(g)
     check("...no click was sent", seen == [], repr(seen))
     armed = []
     g.handle_key = lambda k: (seen.append(bytes(k)), armed.append(g._setup_armed)) and True
-    tap(g, 100, srow(0), t=300000)
+    tap(g, 100, srow(g, 0), t=300000)
     settle(g)
     check("the confirming tap acts with the arm still set", seen == [b'\r'] and armed == [0], "%r %r" % (seen, armed))
     g = mksetup(idx=0)
     g.set_backbone_state("no_network", "home", "")
     seen = keys_pressed(g)
-    tap(g, 100, srow(0))
+    tap(g, 100, srow(g, 0))
     settle(g)
     check("AP lost under the link: the row is still the disconnect, first tap only selects", seen == [], repr(seen))
     g = mksetup(idx=0)
     g.set_backbone_state("up", "home", "")
     seen = keys_pressed(g)
-    tap(g, 100, srow(0))
+    tap(g, 100, srow(g, 0))
     settle(g)
-    tap(g, 100, srow(5), t=300000)
+    tap(g, 100, srow(g, 1), t=300000)
     settle(g)
     del seen[:]
-    tap(g, 100, srow(0), t=400000)
+    tap(g, 100, srow(g, 0), t=400000)
     settle(g)
     check("a tap elsewhere in between disarms it", seen == [], repr(seen))
     g = mksetup(idx=0)
     g.set_backbone_state("off", "", "")
     seen = keys_pressed(g)
-    tap(g, 100, srow(0))
+    tap(g, 100, srow(g, 0))
     settle(g)
     check("WiFi off: one tap acts (it opens the scan)", seen == [b'\r'], repr(seen))
     for state in ("off", "up", "no_server"):
-        g = mksetup(idx=5)
+        g = mksetup(idx=0)
         g.set_backbone_state(state, "home", "")
         seen = keys_pressed(g)
-        tap(g, 100, srow(1))
+        tap(g, 100, srow(g, 1))
         settle(g)
         check("Backbone row opens its form on one tap (%s)" % state, g._settings_idx == 1 and seen == [b'\r'], repr(seen))
-    g = mksetup(idx=5)
+    g = mksetup(idx=0)
     g.lora_online = True
     seen = keys_pressed(g)
-    tap(g, 100, srow(2))
+    tap(g, 100, srow(g, 3))
     settle(g)
-    tap(g, 100, srow(2), t=300000)
+    tap(g, 100, srow(g, 3), t=300000)
     settle(g)
     check("LoRa while online: a tap selects and never resets a healthy radio", g._settings_idx == 3 and seen == [], repr(seen))
-    g = mksetup(idx=5)
+    g = mksetup(idx=0)
     g.lora_online = False
     seen = keys_pressed(g)
-    tap(g, 100, srow(2))
+    tap(g, 100, srow(g, 3))
     settle(g)
     check("LoRa while offline: one tap resets", seen == [b'\r'], repr(seen))
-    g = mksetup(idx=5)
+    g = mksetup(idx=0)
     g.lora_online = True
     g.set_backbone_state("up", "home", "", link=True)
     seen = keys_pressed(g)
-    tap(g, 100, srow(2))
+    tap(g, 100, srow(g, 3))
     settle(g)
-    tap(g, 100, srow(2), t=300000)
+    tap(g, 100, srow(g, 3), t=300000)
     settle(g)
     check("LoRa paused under the backbone: taps select, never reset", seen == [], repr(seen))
     g = mksetup(idx=5)
     k0 = touch_ui.layout_key(g)
-    tap(g, 100, srow(5))
+    tap(g, 100, srow(g, 5))
     check("an acting tap is a layout change, so a tap during its refresh is dropped", touch_ui.layout_key(g) != k0)
     k1 = touch_ui.layout_key(g)
     g.set_backbone_state("up", "home", "")
@@ -1579,14 +1606,14 @@ def test_setup_guards():
     g._settings_adjust = lambda d: adj.append(d)
     seen = keys_pressed(g)
     check("a swipe on a selected row with nothing to step is not swallowed",
-          touch_ui.handle(g, (SWIPE, 60, srow(0), 1, 200000), 0) is False and adj == [])
+          touch_ui.handle(g, (SWIPE, 60, srow(g, 0), 1, 200000), 0) is False and adj == [])
     check("...so an edge swipe starting on it still goes back",
-          touch_ui.handle(g, (BACK, 5, srow(0), 0, 200000), 0) is True and seen == [b'\x1b'] and adj == [], repr(seen))
-    g = mksetup(idx=11, scroll=7)
+          touch_ui.handle(g, (BACK, 5, srow(g, 0), 0, 200000), 0) is True and seen == [b'\x1b'] and adj == [], repr(seen))
+    g = mksetup(idx=11)
     adj = []
     g._settings_adjust = lambda d: adj.append(d)
-    check("a swipe finds the selected row in a scrolled window (Time zone at row 4)",
-          touch_ui.handle(g, (SWIPE, 60, srow(4), -1, 200000), 0) is True and adj == [-1], repr(adj))
+    check("a swipe finds the selected row on Device tab (Time zone)",
+          touch_ui.handle(g, (SWIPE, 60, srow(g, 11), -1, 200000), 0) is True and adj == [-1], repr(adj))
 
 
 def test_rrc_review():
@@ -1613,7 +1640,7 @@ def test_rrc_review():
     g._rrc_roster = [(b"\x01" * 6, "alex")]
     g._rrc_panel = True
     g._rrc_panel_kind = "members"
-    check("member panel open: a tap on the composer line closes it too", tap(g, 150, 310) is True and g._rrc_panel is False)
+    check("member panel open: tapping '< Back' in dock closes it", tap(g, 40, 298) is True and g._rrc_panel is False)
     g._rrc_panel = True
     g._rrc_panel_idx = 0
     k0 = touch_ui.layout_key(g)
@@ -1661,7 +1688,7 @@ def test_shell_menu_review():
         return g
 
     def row_of(g, idx):
-        return 42 + (idx - P.shell_menu_top(g)) * 32 + 16
+        return P.CTRL_MENU_Y + (idx - P.shell_menu_top(g)) * P.CTRL_ROW_H + 15
 
     g = menu(n - 1)
     tap(g, 100, row_of(g, quit_i))
@@ -1712,7 +1739,7 @@ def test_shell_menu_review():
     settle(g)
     touch_ui.handle(g, (FLICK, 100, 150, -1, 800000), 0)
     settle(g)
-    _end = n - ui._pro.MENU_ROWS
+    _end = n - ui._pro.CTRL_MENU_ROWS
     check("flicks up stop with the last item in view, the highlight on its screen row",
           g._menu_top == _end and g._shell_menu_idx == _end, "%d %d" % (g._menu_top, g._shell_menu_idx))
     g = mkui(ui.STATE_NODES)
@@ -1725,7 +1752,7 @@ def test_shell_menu_review():
     g._find_listen = ""
     picked = []
     g._find_pick = lambda: picked.append(g._find_sel)
-    tap(g, 100, 58 + 2 * 32 + 16)
+    tap(g, 100, ui._pro.FIND_Y + 2 * ui._pro.FIND_ROW_H + 20)
     check("a Lookup tap picks at once (nothing typed in the same pass can move the selection first)", picked == [2], repr(picked))
 
 def test_drag_holds_the_redraw_until_the_finger_lifts():
@@ -1809,11 +1836,10 @@ def test_touch_feedback_is_a_setting():
     node = _src("tdeck_node.py")
     check("the choice is saved", 'settings["haptics"]' in node and "gui.on_haptics = " in node)
     check("...and restored at boot, off when never set", 'settings.get("haptics", False)' in node)
-    g = mksetup()
+    g = mksetup(idx=4)
     seen = []
     g.on_haptics = lambda on: seen.append(on)
-    k = ui._pro.SETUP_IDX.index(ui._SET_HAPTICS)
-    check("one tap on its Setup row toggles it", tap(g, 100, srow(k)) is True)
+    check("one tap on its Setup row toggles it", tap(g, 100, srow(g, ui._SET_HAPTICS)) is True)
     settle(g)
     check("...through the click path", g._haptics is True and seen == [True], repr(seen))
 

@@ -165,7 +165,7 @@ The Pro has no trackball; its **alt** key (sticky, tap it then the letter within
 | Left / right (tabs, paging) | alt+S / alt+F (bare b cycles tabs) |
 | Click (open, select) | alt+W, or Enter where the screen has no text field |
 
-The touch panel carries the same navigation by finger. A tap on a row selects it and acts (rows that drop a link or quit a shell take a second tap to confirm). A drag or flick moves lists and pages the way a phone does: finger up shows what is below, finger down what is above, and the highlight keeps its place on the screen while the rows move under it; at the top or bottom nothing moves. A swipe to the right is back on any screen with no other use for it; a sideways swipe on the selected Setup row steps its value, and on the node list it changes tab. A long press opens a row's menu. A tap on a tab in the tab bar switches to it, from Lookup too.
+The touch panel carries the same navigation by finger. A tap on a row selects it and acts (rows that drop a link or quit a shell take a second tap to confirm). A drag or flick moves lists and pages the way a phone does: finger up shows what is below, finger down what is above, and the highlight keeps its place on the screen while the rows move under it; at the top or bottom nothing moves. A swipe to the right is back on any screen with no other use for it; a sideways swipe on the selected Setup row steps its value, and on the node list it changes tab. A long press opens a row's menu. A tap on a tab in the tab bar switches to it; Lookup, Chat, Setup, Terminal, RRC and NomadNet pages use floating rounded pill docks and inset `< title` back headers.
 | Back | Backspace on an empty field |
 | Keyboard backlight | alt+B |
 
@@ -552,6 +552,8 @@ The header band's centre shows the same thing at a glance, in two fixed slots. L
 
 **Wake** — What wakes the screen automatically: `msgs` (incoming messages only, the default), `all` (messages and peer announces — the pre-1.4 behaviour, keeps the screen lit on a busy mesh), or `never` (input only).
 
+**Save chats to SD** — Shown when a FAT32 microSD card is inserted (supports both MBR and macOS GPT partition tables). Persists chat histories, delivery status updates, and received/sent images and voice clips to `/sd/tdeck_chats/` with debounced atomic writes, crash recovery, and lazy media reload across reboots.
+
 **Name** — Change the node's display name. Saved to flash and persisted across reboots.
 
 On the v1 the labels of the Setup rows are dim and the values bright (the value is what changes between visits); on the selected row the label is white and the value yellow. The page titles sit two columns in, like the rows.
@@ -568,7 +570,7 @@ All settings (WiFi credentials, backbone host/port and access code, LoRa radio p
 
 Everything the firmware does to make a charge last:
 
-- **Screen timeout.** The display turns off after 10 s of inactivity (30 s / 60 s / never under Setup → Sleep). It never sleeps while a page transfer, audio playback, a voice recording or a DTMF listen is in progress. On the T-Deck v1 that cuts the backlight; on the Pro the e-ink keeps its last frame for free, so a "sleeping" screen is painted instead and the keyboard backlight follows the screen.
+- **Screen timeout.** The display turns off after 10 s of inactivity (30 s / 60 s / never under Setup → Sleep). It never sleeps while a page transfer, audio playback, a voice recording or a DTMF listen is in progress. On both boards the keyboard backlight follows the screen in and out of sleep; on the T-Deck v1 that cuts the display backlight too, while on the Pro the e-ink keeps its last frame for free, so a "sleeping" screen is painted instead.
 - **Wake policy.** Any keypress or trackball event wakes the screen. Whether an incoming message or a peer announce also wakes it follows Setup → Wake (messages only by default, or all, or never).
 - **Safe first key.** The key that wakes the screen is consumed, not acted on, so waking a deck with Enter never sends the draft in the composer.
 - **CPU light sleep.** While the screen is off, on battery and with the WiFi station down, the ESP32 itself sleeps between events. A received LoRa packet wakes it in about a millisecond, so nothing is missed and announces still go out on schedule. A keypress wakes the Pro; the trackball click wakes the v1, whose keyboard cannot raise an interrupt, so the v1 also wakes every 300 ms to poll it. Idle draw on the Pro falls from about 84 mA to the mid-30s, roughly 2.4× the standby time.

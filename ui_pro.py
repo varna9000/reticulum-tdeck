@@ -1,36 +1,58 @@
-# The T-Deck Pro's own node list and chrome: two-line rows a finger can hit,
-# an actions sheet, icon tabs, an icon toolbar, and a top bar with the clock
-# on the right. Drawing functions over the UI instance, the way rrc_ui.py
-# works; ui.py hands over to these on a portrait panel and the T-Deck v1's
-# image does not contain this file at all.
+# The T-Deck Pro's own node list, floating dock, calm chat, and chrome.
+# Drawing functions over the UI instance, the way rrc_ui.py works; ui.py hands
+# over to these on a portrait panel and the T-Deck v1's image does not contain
+# this file at all.
 #
-# Everything is laid out in native pixels for the 240x320 panel:
+# Everything is laid out in native pixels for the 240x320 1-bit e-paper panel:
 #
-#   y   0..19   top bar      battery | radio state | clock
-#   y  20..41   tab bar      four 60 px cells: icon + count
-#   y  42..297  list         eight rows of 32 px
-#   y 298..319  toolbar      four 60 px cells: icon + label
+#   Node list (Concept 3 — Calm Cards / Pocket Reader):
+#     y   0..19   top bar      live battery | radio state | clock (borderless)
+#     y  20..41   icon tabs    four 60 px borderless cells; active rounded pill
+#     y  42..49   paper air    8 px breathing space
+#     y  50..274  list         zero-border PINNED / RECENT rows (44 px MSG, 34 px NET/RNSH/RRC)
+#     y 276..319  dock         two floating rounded pills: [+ New · N heard] [Menu]
 #
-# The panel is 1-bit: "selected" is an ink block with paper marks.
+#   Setup / Find / WiFi / Shell menu / RRC panel keep the shared 32 px rows
+#   (LIST_Y = 42, ROW_H = 32, TOOL_Y = 298).
+#
+# The panel is 1-bit: ink or paper only, no bold, no row gridlines.
 
 # Constants first: ui.py imports this module at its very end and reads
 # LIST_ROWS, and this module imports ui back just below.
-LIST_ROWS = 8
-ROW_H = 32
+LIST_ROWS = 5
+ROW_H = 32         # shared 32 px rows for Setup, Find, WiFi, Shell menu, RRC panel, sheets
 LIST_Y = 42
 TAB_Y = 20
 TAB_H = 22
 TOOL_Y = 298
 TOOL_H = 22
-MARGIN = 16        # left margin: unread pill (line 1) and star (line 2)
-DOTS_X = 216       # the "..." column starts here
-INFO_R = 212       # right-hand second-line text ends here
-NAME_COLS = 25
-INFO_COLS = 22
+MARGIN = 16        # left margin for Setup / Find / WiFi / Shell menu rows
+INFO_R = 212       # right-hand text end for sheets / Setup
 SW = 6             # this module's small font: spleen 6x12, see _sd()
 SH = 12
 SHEET_SLOT = 10    # ui._cache slot for the sheet
 SBAR_SLOT = 11     # ...and for the scroll lane
+
+# Concept 3 node list & floating dock geometry
+NODE_TAB_Y = 24    # 4 px extra breathing air below the 20 px navbar
+NODE_Y = 54        # 8 px air below tabs (24+22=46..53); 54..274 = 220 px exact (5x44 MSG)
+NODE_BOT = 274
+DOCK_Y = 276
+DOCK_PILL_Y = 282
+DOCK_PILL_H = 30
+DOCK_NEW_X = 12
+DOCK_NEW_W = 166
+DOCK_MENU_X = 186
+DOCK_MENU_W = 42
+MSG_ROW_H = 44
+DIR_ROW_H = 34
+SEC_H = 15
+SEC_GAP = 8
+PAD_X = 12
+RIGHT_X = 228
+CARD_X = 6
+CARD_W = 228       # x 6..233 (6 px side margins)
+INFO_COLS = 22
 
 import time
 
@@ -76,8 +98,44 @@ def _sd(ui, s, x, y, fg, bg):
         ui._sdraw(s, x, y, fg, bg)
 
 
+def _rrect_fill(tft, x, y, w, h, c, r=2):
+    """Filled rectangle with soft 1-bit chamfered corners (r=1 or r=2)."""
+    if r >= 2 and w >= 6 and h >= 6:
+        tft.fill_rect(x + 2, y, w - 4, 1, c)
+        tft.fill_rect(x + 1, y + 1, w - 2, 1, c)
+        tft.fill_rect(x, y + 2, w, h - 4, c)
+        tft.fill_rect(x + 1, y + h - 2, w - 2, 1, c)
+        tft.fill_rect(x + 2, y + h - 1, w - 4, 1, c)
+    elif w >= 3 and h >= 3:
+        tft.fill_rect(x + 1, y, w - 2, 1, c)
+        tft.fill_rect(x, y + 1, w, h - 2, c)
+        tft.fill_rect(x + 1, y + h - 1, w - 2, 1, c)
+    else:
+        tft.fill_rect(x, y, w, h, c)
+
+
+def _rrect_outline(tft, x, y, w, h, c, r=2):
+    """1 px outlined rectangle with soft 1-bit chamfered corners."""
+    if r >= 2 and w >= 6 and h >= 6:
+        tft.fill_rect(x + 2, y, w - 4, 1, c)
+        tft.fill_rect(x + 2, y + h - 1, w - 4, 1, c)
+        tft.fill_rect(x, y + 2, 1, h - 4, c)
+        tft.fill_rect(x + w - 1, y + 2, 1, h - 4, c)
+        tft.fill_rect(x + 1, y + 1, 1, 1, c)
+        tft.fill_rect(x + w - 2, y + 1, 1, 1, c)
+        tft.fill_rect(x + 1, y + h - 2, 1, 1, c)
+        tft.fill_rect(x + w - 2, y + h - 2, 1, 1, c)
+    elif w >= 3 and h >= 3:
+        tft.fill_rect(x + 1, y, w - 2, 1, c)
+        tft.fill_rect(x + 1, y + h - 1, w - 2, 1, c)
+        tft.fill_rect(x, y + 1, 1, h - 2, c)
+        tft.fill_rect(x + w - 1, y + 1, 1, h - 2, c)
+    else:
+        tft.fill_rect(x, y, w, h, c)
+
+
 def _info(entry):
-    """Hops, RSSI and last-seen: what the old footer showed for the selection."""
+    """Hops, RSSI and last-seen: shown when inspecting a row via its sheet."""
     hops = _u._hops(entry["hops"]) + " " if entry.get("hops") else ""
     age = _u._seen_age(entry)
     rs = entry.get("rssi")
@@ -88,125 +146,314 @@ def _info(entry):
     return (hops + age)[:INFO_COLS]
 
 
-def _pill(ui, n, y, fg, bg):
-    """Unread count in the margin, inverse to its row; the count stops at
-    99. Two digits get 1 px of padding and sit against the panel edge, which
-    leaves 2 px of paper before the name."""
+def _reach_label(entry):
+    """Quiet single-line reachability cue for NET / RNSH / RRC rows."""
+    h = entry.get("hops")
+    if h is None:
+        return ""
+    if h == 0:
+        return "direct"
+    return _u._hops(h)
+
+
+def _node_items(ui):
+    """Real entries on the current tab (skipping _NEW, which lives in the dock),
+    along with whether any are pinned and any are unpinned."""
+    ia, sa, keys, table, _, _ = cur(ui)
+    real = []
+    has_fav = False
+    has_other = False
+    for idx in range(len(keys)):
+        k = keys[idx]
+        if k == _u._NEW:
+            continue
+        e = table.get(k)
+        fav = bool(e and e.get("fav") == True)
+        if fav:
+            has_fav = True
+        else:
+            has_other = True
+        real.append((idx, k, fav))
+    return real, has_fav, has_other
+
+
+def _node_layout(ui, max_y=NODE_BOT):
+    """Build visible layout items [(kind, y, h, data), ...] starting from the
+    tab's scroll index (first real entry shown), fitting strictly within
+    [NODE_Y, max_y]. kind is 'hdr' (data=label) or 'row' (data=(orig_idx, key, fav))."""
+    ia, sa, keys, table, _, _ = cur(ui)
+    msg = ui.node_tab == _u.TAB_MSG
+    rh = MSG_ROW_H if msg else DIR_ROW_H
+    real, has_fav, has_other = _node_items(ui)
+    if not real:
+        return [], 0
+    scroll = getattr(ui, sa)
+    # Find starting offset inside `real` whose orig_idx >= scroll.
+    start = 0
+    for i in range(len(real)):
+        if real[i][0] >= scroll:
+            start = i
+            break
+    else:
+        start = len(real) - 1
+    out = []
+    y = NODE_Y
+    shown_rows = 0
+    prev_fav = None
+    for i in range(start, len(real)):
+        orig_idx, key, fav = real[i]
+        if has_fav:
+            if i == 0 and fav:
+                if y + SEC_H + rh > max_y:
+                    break
+                out.append(("hdr", y, SEC_H, "PINNED"))
+                y += SEC_H
+                prev_fav = True
+            elif not fav and (prev_fav is True or (i == start and has_fav)):
+                gap = SEC_GAP if out else 0
+                if y + gap + SEC_H + rh > max_y:
+                    break
+                y += gap
+                out.append(("hdr", y, SEC_H, "RECENT" if msg else "NEARBY"))
+                y += SEC_H
+                prev_fav = False
+        if y + rh > max_y:
+            break
+        out.append(("row", y, rh, (orig_idx, key, fav)))
+        y += rh
+        shown_rows += 1
+        prev_fav = fav
+    return out, len(real)
+
+
+def _clamp(ui, max_y=NODE_BOT):
+    """Keep selection on a real entry (skipping hidden _NEW when entries exist)
+    and keep the selected row inside [NODE_Y, max_y]."""
+    ia, sa, keys, table, _, _ = cur(ui)
+    real, has_fav, has_other = _node_items(ui)
+    if not real:
+        setattr(ui, ia, 0)
+        setattr(ui, sa, 0)
+        return
+    sel = getattr(ui, ia)
+    first_idx = real[0][0]
+    last_idx = real[-1][0]
+    if sel < first_idx:
+        sel = first_idx
+        setattr(ui, ia, sel)
+    elif sel > last_idx:
+        sel = last_idx
+        setattr(ui, ia, sel)
+    sc = getattr(ui, sa)
+    if sc < first_idx:
+        sc = first_idx
+    if sel < sc:
+        sc = sel
+    setattr(ui, sa, sc)
+    # Advance scroll until `sel` is included in the visible layout.
+    while True:
+        items, _ = _node_layout(ui, max_y)
+        vis_idxs = [d[0] for kind, _, _, d in items if kind == "row"]
+        if not vis_idxs or sel in vis_idxs or sc >= sel:
+            break
+        nxt = sc + 1
+        for orig_idx, _, _ in real:
+            if orig_idx > sc:
+                nxt = orig_idx
+                break
+        if nxt == sc:
+            break
+        sc = nxt
+        setattr(ui, sa, sc)
+    # Never leave trailing empty space at the bottom when earlier items can
+    # also fit in [NODE_Y, max_y] without pushing `sel` off screen.
+    while sc > first_idx:
+        prev = first_idx
+        for orig_idx, _, _ in real:
+            if orig_idx < sc:
+                prev = orig_idx
+            else:
+                break
+        setattr(ui, sa, prev)
+        items, _ = _node_layout(ui, max_y)
+        vis_idxs = [d[0] for kind, _, _, d in items if kind == "row"]
+        if last_idx in vis_idxs and sel in vis_idxs:
+            sc = prev
+        else:
+            setattr(ui, sa, sc)
+            break
+
+
+def list_step(ui, delta):
+    """Keyboard up/down on the Pro node list: moves across real entries only
+    (skipping hidden _NEW) and clamps the variable-height window cleanly."""
+    ia, sa, keys, table, _, _ = cur(ui)
+    real, _, _ = _node_items(ui)
+    if not real:
+        return
+    sel = getattr(ui, ia)
+    pos = 0
+    for i in range(len(real)):
+        if real[i][0] == sel:
+            pos = i
+            break
+        if real[i][0] > sel:
+            pos = i
+            break
+    else:
+        pos = len(real) - 1
+    npos = max(0, min(len(real) - 1, pos + delta))
+    setattr(ui, ia, real[npos][0])
+    _clamp(ui)
+
+
+def _draw_unread_pill(ui, n, y, sel):
+    """Rounded unread pill right-aligned to RIGHT_X on MSG line 1."""
     s = str(min(n, 99))
-    pad = 1 if len(s) > 1 else 2
-    w = len(s) * SW + 2 * pad
-    x = 0 if len(s) > 1 else (MARGIN - w) // 2
-    ui.tft.fill_rect(x, y, w, SH, fg)
-    _sd(ui, s, x + pad, y, bg, fg)
+    pw = len(s) * SW + 10
+    px = RIGHT_X - pw
+    fill = ui.BG_DARK if sel else ui.NEON_CYAN
+    txt = ui.NEON_CYAN if sel else ui.BG_DARK
+    _rrect_fill(ui.tft, px, y, pw, 14, fill, 2)
+    _sd(ui, s, px + 5, y + 1, txt, fill)
+    return px
 
 
-def _draw_new_row(ui, y, sel):
-    """The "+ New ..." row: label over a count of what was heard since the
-    last look. No dots, pill or star: it opens Find, it is not a node."""
-    paper = ui.BG_DARK
-    bg = ui.SEL_BG if sel else paper
-    n = len(ui._heard[ui.node_tab])
-    t = ("search, or add by hash" if not n else
-         ("99+" if n >= 100 else str(n)) + " heard since last look")
-    ui.tft.fill_rect(0, y, _u.SBAR_X, ROW_H - 1, bg)
-    ui.tft.fill_rect(0, y + ROW_H - 1, _u.SBAR_X, 1, ui.DIM_CYAN)
-    ui.tft.text(ui.font, _u._NEW_ROWS[ui.node_tab], MARGIN, y, paper if sel else ui.NEON_CYAN, bg)
-    _sd(ui, t, MARGIN, y + 17, paper if sel else ui.DIM_CYAN, bg)
-
-
-def draw_rows(ui, limit=LIST_ROWS):
-    """The eight two-line rows (or the first `limit` of them, when the sheet
-    covers the rest). Line 1 is the name, with the age at the right; line 2
-    is the last message on MSG and the hops elsewhere. A selected row's
-    ping result, or its open sheet's address and route, replaces line 2.
-    Each row is redrawn only when its cache key changes."""
+def draw_rows(ui, max_y=NODE_BOT):
+    """Concept 3 zero-border node list: quiet PINNED / RECENT (or NEARBY)
+    headers, 44 px 2-line MSG rows, 34 px 1-line NET/RNSH/RRC rows, floating
+    rounded selection cards, and zero row dividers or kebabs."""
     ia, sa, keys, table, _, _ = cur(ui)
     msg = ui.node_tab == _u.TAB_MSG
     tft = ui.tft
     paper = ui.BG_DARK
+    ink = ui.NEON_CYAN
+    dim = ui.DIM_CYAN
     width = _u.SBAR_X
-    scroll = getattr(ui, sa)
     sel_idx = getattr(ui, ia)
     ping = ui.ping_status if msg else None
-    for i in range(limit):
-        y = LIST_Y + i * ROW_H
-        ci = i + 2
-        idx = scroll + i
-        if idx >= len(keys):
-            if (len(keys) == 0 or (len(keys) == 1 and keys[0] == _u._NEW)) and i in (2, 3):
-                # Nothing but the + New row (or not even that): the three
-                # empty-tab lines, centred across rows 2 and 3.
-                ck = "E" + str(i) + str(ui.node_tab)
-                if ui._cache[ci] != ck:
-                    ui._cache[ci] = ck
-                    tft.fill_rect(0, y, width, ROW_H, paper)
-                    L = _u._EMPTY[ui.node_tab]
-                    if i == 2:
-                        tft.text(ui.font, ui._tb(L[0].center(_u.COLS)), 0, y + 8, ui.NEON_CYAN, paper)
-                    else:
-                        tft.text(ui.font, ui._tb(L[1].center(_u.COLS)), 0, y - 8, ui.DIM_CYAN, paper)
-                        tft.text(ui.font, ui._tb(L[2].center(_u.COLS)), 0, y + 8, ui.DIM_CYAN, paper)
-            elif ui._cache[ci] != "-":
+    items, total_real = _node_layout(ui, max_y)
+
+    # Empty tab: centred prompt pointing naturally to the + New dock pill.
+    if total_real == 0:
+        ui._pro_row_rects = []
+        ek = ("E", ui.node_tab, max_y)
+        if ui._cache[2] != ek:
+            tft.fill_rect(0, NODE_Y, width, max_y - NODE_Y, paper)
+            # Clear the air band below tabs too (in case Find left pixels)
+            tft.fill_rect(0, NODE_TAB_Y + TAB_H, _u.SCREEN_W, NODE_Y - (NODE_TAB_Y + TAB_H), paper)
+            L = _u._EMPTY[ui.node_tab]
+            cy = NODE_Y + max(16, (max_y - NODE_Y - 56) // 2)
+            tft.text(ui.font, ui._tb(L[0].center(_u.COLS)), 0, cy, ink, paper)
+            tft.text(ui.font, ui._tb(L[1].center(_u.COLS)), 0, cy + 20, dim, paper)
+            tft.text(ui.font, ui._tb(L[2].center(_u.COLS)), 0, cy + 36, dim, paper)
+            ui._cache[2] = ek
+            for ci in range(3, 10):
                 ui._cache[ci] = "-"
-                tft.fill_rect(0, y, width, ROW_H, paper)
-            continue
-        key = keys[idx]
-        sel = idx == sel_idx
-        if key == _u._NEW:
-            ck = "+" + str(ui.node_tab) + ("\x01" if sel else "") + str(min(len(ui._heard[ui.node_tab]), 100))
+            ui._pro_list_geom = None
+        return
+
+    # Track exact item geometry so cursor moves redraw ONLY the two touched
+    # rows, while scroll / tab / section changes cleanly wipe the body once.
+    geom = (ui.node_tab, max_y, tuple((kind, y, h) for kind, y, h, _ in items))
+    geom_changed = getattr(ui, "_pro_list_geom", None) != geom
+    if geom_changed:
+        ui._pro_list_geom = geom
+        tft.fill_rect(0, NODE_TAB_Y + TAB_H, _u.SCREEN_W, NODE_Y - (NODE_TAB_Y + TAB_H), paper)
+        tft.fill_rect(0, NODE_Y, width, max_y - NODE_Y, paper)
+        for ci in range(2, 10):
+            ui._cache[ci] = ""
+
+    rects = []
+    for i, (kind, y, h, data) in enumerate(items):
+        ci = 2 + i
+        if kind == "hdr":
+            ck = ("H", y, data)
             if ui._cache[ci] != ck:
                 ui._cache[ci] = ck
-                _draw_new_row(ui, y, sel)
+                tft.fill_rect(0, y, width, h, paper)
+                _sd(ui, data, PAD_X, y + 1, dim, paper)
             continue
+
+        orig_idx, key, fav = data
+        rects.append((y, h, orig_idx))
+        sel = orig_idx == sel_idx
         e = table[key]
         if msg:
-            name, pv, age = ui._chat_cols(key)
+            name, pv, _ = ui._chat_cols(key)
+            uc = ui.unread.get(key, 0)
+            if sel and ping:
+                pv = ping
+            elif sel and ui._sheet == ui.node_tab:
+                pv = key.hex()[:8] + "  " + _info(e)
+            ck = ("M", y, sel, name, pv[:35], uc)
+            if ui._cache[ci] == ck:
+                continue
+            ui._cache[ci] = ck
+            tft.fill_rect(0, y, width, h, paper)
+            if sel:
+                _rrect_fill(tft, CARD_X, y + 2, CARD_W, h - 4, ui.SEL_BG, 2)
+                fg, bg, sfg = paper, ui.SEL_BG, paper
+            else:
+                fg, bg, sfg = ink, paper, dim
+            right_lim = RIGHT_X
+            if uc:
+                right_lim = _draw_unread_pill(ui, uc, y + 6, sel) - 8
+            max_n = max(4, (right_lim - PAD_X) // _u.CHAR_W)
+            dname = name[:max_n] if len(name) <= max_n else name[:max_n - 1] + "~"
+            tft.text(ui.font, ui._tb(dname), PAD_X, y + 5, fg, bg)
+            if pv:
+                _sd(ui, pv[:35], PAD_X, y + 24, sfg, bg)
         else:
             name = _u._ascii(e.get("name") or "?")
-            pv = _u._hops(e["hops"]) if e.get("hops") else ""
-            age = _u._seen_age(e)
-        uc = ui.unread.get(key, 0) if msg else 0
-        fav = e.get("fav") == True
-        if sel and ping:
-            pv = ping
-        elif sel and ui._sheet is not None:
-            pv = key.hex()[:8] + "  " + _info(e)
-        name = name[:20 if age else NAME_COLS]
-        ck = ("\x01" if sel else "") + name + "\x00" + pv[:32] + "\x00" + age + "\x00" + str(uc) + ("*" if fav else "")
-        if ui._cache[ci] == ck:
-            continue
-        ui._cache[ci] = ck
-        bg = ui.SEL_BG if sel else paper
-        fg = paper if sel else ui.NEON_CYAN
-        dim = paper if sel else ui.DIM_CYAN
-        tft.fill_rect(0, y, width, ROW_H - 1, bg)
-        tft.fill_rect(0, y + ROW_H - 1, width, 1, ui.DIM_CYAN)
-        tft.text(ui.font, ui._tb(name), MARGIN, y, fg, bg)
-        if age:
-            _sd(ui, age, INFO_R - len(age) * SW, y + 2, dim, bg)
-        if pv:
-            _sd(ui, pv[:32], MARGIN, y + 17, dim, bg)
-        for k in range(3):
-            tft.fill_rect(DOTS_X + 4 + k * 5, y + 14, 3, 3, fg)
-        if uc:
-            _pill(ui, uc, y + 2, fg, bg)
-        if fav:
-            ui._bitmap(_STAR, 2, y + 18, fg)
+            rtxt = key.hex()[:8] if (sel and ui._sheet == ui.node_tab) else _reach_label(e)
+            ck = ("D", y, sel, name, rtxt)
+            if ui._cache[ci] == ck:
+                continue
+            ui._cache[ci] = ck
+            tft.fill_rect(0, y, width, h, paper)
+            if sel:
+                _rrect_fill(tft, CARD_X, y + 2, CARD_W, h - 4, ui.SEL_BG, 2)
+                fg, bg, sfg = paper, ui.SEL_BG, paper
+            else:
+                fg, bg, sfg = ink, paper, dim
+            right_lim = RIGHT_X
+            if rtxt:
+                rx = RIGHT_X - len(rtxt) * SW
+                _sd(ui, rtxt, rx, y + 11, sfg, bg)
+                right_lim = rx - 8
+            max_n = max(4, (right_lim - PAD_X) // _u.CHAR_W)
+            dname = name[:max_n] if len(name) <= max_n else name[:max_n - 1] + "~"
+            tft.text(ui.font, ui._tb(dname), PAD_X, y + 9, fg, bg)
+
+    for ci in range(2 + len(items), 10):
+        ui._cache[ci] = "-"
+    ui._pro_row_rects = rects
 
 
-def _scrollbar(ui):
-    ia, sa, keys, table, show_unread, empty = cur(ui)
-    total = len(keys)
-    track = LIST_ROWS * ROW_H
-    ck = (total, getattr(ui, sa))
+def _scrollbar(ui, max_y=NODE_BOT):
+    """Quiet 2 px floating scroll thumb (no track) when list overflows."""
+    ia, sa, keys, table, _, _ = cur(ui)
+    items, total = _node_layout(ui, max_y)
+    vis = sum(1 for k, _, _, _ in items if k == "row")
+    first_pos = 0
+    if vis:
+        first_orig = [d[0] for k, _, _, d in items if k == "row"][0]
+        real, _, _ = _node_items(ui)
+        for i in range(len(real)):
+            if real[i][0] == first_orig:
+                first_pos = i
+                break
+    track = max(0, max_y - NODE_Y)
+    ck = (total, vis, first_pos, max_y)
     if ui._cache[SBAR_SLOT] == ck:
-        return                       # an unchanged lane is not worth a refresh
+        return
     ui._cache[SBAR_SLOT] = ck
-    # To the panel's edge: Find inks its selected row as far as x 239.
-    ui.tft.fill_rect(_u.SBAR_X, LIST_Y, _u.SCREEN_W - _u.SBAR_X, track, ui.BG_DARK)
-    if total > LIST_ROWS:
-        h = max(6, track * LIST_ROWS // total)
-        ui.tft.fill_rect(_u.SBAR_X, LIST_Y + getattr(ui, sa) * track // total, _u.SBAR_W, h, ui.DIM_CYAN)
+    ui.tft.fill_rect(_u.SBAR_X, NODE_Y, _u.SCREEN_W - _u.SBAR_X, track, ui.BG_DARK)
+    if total > vis and vis > 0 and track > 8:
+        h = max(10, track * vis // total)
+        top = NODE_Y + first_pos * (track - h) // max(1, total - vis)
+        ui.tft.fill_rect(_u.SBAR_X, top, _u.SBAR_W, h, ui.DIM_CYAN)
 
 
 # Icons, pixel for pixel. The canvas draws them in squares -- 14 px on the tab
@@ -236,109 +483,103 @@ _TOOLS = ((_u._ANTENNA, "Annc", b'a'), (_GEAR, "Setup", b's'),
           (_FAV, "Fav", b'f'), (_LENS, "Lookup", b'l'))
 
 
+_DOCK_NEW = ("+ New", "+ Find", "+ Host", "+ Hub")   # by TAB_*
+
+
 def draw_tab_bar(ui):
-    counts = ui._tab_counts()
-    ck = "P" + str(ui.node_tab) + ("F" if ui._find else "") + "/".join(counts)
+    """Concept 3 borderless icon tabs: 4 centred 14x14 icons, soft rounded
+    ink pill on the active tab, quiet unread dot on MSG when inactive, zero
+    top/bottom borders and zero counts."""
+    has_unread = any(ui.unread.values())
+    ck = "C3T" + str(ui.node_tab) + ("U" if has_unread else "") + ("F" if ui._find else "")
     if ui._cache[1] == ck:
         return
     ui._cache[1] = ck
     tft = ui.tft
     paper = ui.BG_DARK
+    ink = ui.NEON_CYAN
     cw = _u.SCREEN_W // 4
-    tft.fill_rect(0, TAB_Y, _u.SCREEN_W, TAB_H, paper)
+    ty = TAB_Y if ui._find else NODE_TAB_Y
+    tft.fill_rect(0, TAB_Y, _u.SCREEN_W, (TAB_H if ui._find else (NODE_TAB_Y - TAB_Y + TAB_H)), paper)
     for i in range(4):
         act = i == ui.node_tab
-        bg = ui.SEL_BG if act else paper
-        fg = paper if act else ui.NEON_CYAN
-        x = i * cw
+        cx = i * cw + cw // 2
         if act:
-            tft.fill_rect(x, TAB_Y + 1, cw, TAB_H - 2, bg)
+            _rrect_fill(tft, cx - 20, ty, 40, TAB_H, ui.SEL_BG, 2)
         ic = _u._TAB_ICONS[i]
-        s = counts[i]
-        tx = x + (cw - (ic[0] + 4 + len(s) * _u.CHAR_W)) // 2
-        ui._bitmap(ic, tx, TAB_Y + (TAB_H - ic[1]) // 2, fg)
-        tft.text(ui.font, s, tx + ic[0] + 4, TAB_Y + 3, fg, bg)
-    tft.fill_rect(0, TAB_Y, _u.SCREEN_W, 1, ui.DIM_CYAN)
-    tft.fill_rect(0, TAB_Y + TAB_H - 1, _u.SCREEN_W, 1, ui.DIM_CYAN)
+        ui._bitmap(ic, cx - ic[0] // 2, ty + (TAB_H - ic[1]) // 2, paper if act else ink)
+        if i == _u.TAB_MSG and not act and has_unread:
+            _rrect_fill(tft, cx + 10, ty + 2, 4, 4, ink, 1)
 
 
 def draw_toolbar(ui):
-    """The bottom line: four cells, icon + label, each a touch target and a
-    reminder of its key (the underlined letter)."""
+    """Concept 3 floating thumb dock: [+ New · N heard] left pill and [Menu]
+    right pill, or the close strip while a bottom sheet is up."""
     sheet = ui._sheet is not None
-    ck = "\x03sheet" if sheet else "\x03tools"
+    heard = len(ui._heard[ui.node_tab]) if not sheet else 0
+    ck = "\x03sheet" if sheet else ("\x03dock" + str(ui.node_tab) + ":" + str(min(heard, 100)))
     if ui._cache[_u.FOOT_SLOT] == ck:
         return
     ui._cache[_u.FOOT_SLOT] = ck
     tft = ui.tft
     paper = ui.BG_DARK
     ink = ui.NEON_CYAN
-    tft.fill_rect(0, TOOL_Y, _u.SCREEN_W, TOOL_H, paper)
-    tft.fill_rect(0, TOOL_Y, _u.SCREEN_W, 1, ui.DIM_CYAN)
     ui._hint_zones = []
     if sheet:
+        tft.fill_rect(0, TOOL_Y, _u.SCREEN_W, TOOL_H, paper)
+        tft.fill_rect(0, TOOL_Y, _u.SCREEN_W, 1, ui.DIM_CYAN)
         ty = TOOL_Y + 1 + (TOOL_H - 1 - SH) // 2
-        _sd(ui, "tap outside to close", 4, ty, ui.DIM_CYAN, paper)
+        _sd(ui, "tap outside to close", 12, ty, ui.DIM_CYAN, paper)
         s = "(BKSP)close"
-        x = _u.SCREEN_W - 4 - len(s) * SW
+        x = RIGHT_X - len(s) * SW
         _sd(ui, s, x, ty, ink, paper)
         ui._hint_zones.append((ui.state, x, _u.SCREEN_W, b'\x08'))
         return
-    cw = _u.SCREEN_W // 4
-    ty = TOOL_Y + 1 + (TOOL_H - 1 - SH) // 2
-    for i in range(4):
-        ic, label, key = _TOOLS[i]
-        x = i * cw + (cw - (ic[0] + 3 + len(label) * SW)) // 2
-        ui._bitmap(ic, x, TOOL_Y + 1 + (TOOL_H - 1 - ic[1]) // 2, ink)
-        lx = x + ic[0] + 3
-        _sd(ui, label, lx, ty, ink, paper)
-        # The small font has no bold face; an underline marks the hotkey.
-        tft.fill_rect(lx, ty + SH - 1, SW - 1, 1, ink)
-        ui._hint_zones.append((ui.state, i * cw, (i + 1) * cw, key))
-
-
-def _clamp(ui):
-    """Bring the window to the selection. The keys that step the selection
-    scroll with it, but a delete, a Find pick, a message bubbling its sender
-    up and an eviction all move it with ui.py's own row count in mind, which
-    on this layout is twice what is on screen."""
-    ia, sa, keys = cur(ui)[:3]
-    sel = getattr(ui, ia)
-    sc = getattr(ui, sa)
-    n = sc
-    if sel < n:
-        n = sel
-    elif sel >= n + LIST_ROWS:
-        n = sel - LIST_ROWS + 1
-    n = max(0, min(n, len(keys) - LIST_ROWS))
-    if n != sc:
-        setattr(ui, sa, n)
+    tft.fill_rect(0, DOCK_Y, _u.SCREEN_W, _u.SCREEN_H - DOCK_Y, paper)
+    # Left pill: + New · N heard (opens Lookup / Find)
+    _rrect_outline(tft, DOCK_NEW_X, DOCK_PILL_Y, DOCK_NEW_W, DOCK_PILL_H, ink, 2)
+    lbl = _DOCK_NEW[ui.node_tab]
+    if heard > 0:
+        sub = " \xfa " + ("99+" if heard >= 100 else str(heard)) + " heard"
+        tw = len(lbl) * _u.CHAR_W + len(sub) * SW
+        sx = DOCK_NEW_X + (DOCK_NEW_W - tw) // 2
+        tft.text(ui.font, lbl, sx, DOCK_PILL_Y + 7, ink, paper)
+        _sd(ui, sub, sx + len(lbl) * _u.CHAR_W, DOCK_PILL_Y + 9, ui.DIM_CYAN, paper)
+    else:
+        sx = DOCK_NEW_X + (DOCK_NEW_W - len(lbl) * _u.CHAR_W) // 2
+        tft.text(ui.font, lbl, sx, DOCK_PILL_Y + 7, ink, paper)
+    # Right pill: Menu (opens compact Announce / Setup sheet)
+    _rrect_outline(tft, DOCK_MENU_X, DOCK_PILL_Y, DOCK_MENU_W, DOCK_PILL_H, ink, 2)
+    mx = DOCK_MENU_X + (DOCK_MENU_W - 4 * SW) // 2
+    _sd(ui, "Menu", mx, DOCK_PILL_Y + 9, ink, paper)
+    ui._hint_zones.append((ui.state, 0, DOCK_MENU_X - 4, b'l'))
+    ui._hint_zones.append((ui.state, DOCK_MENU_X - 4, _u.SCREEN_W, "menu"))
 
 
 def draw_node_list(ui):
-    draw_tab_bar(ui)
     if ui._find:
         ui._sheet = None
         if ui._tools_up:
-            # Find paints its own footer text lower down; clear the toolbar's
-            # band once. (A flag, not the cache slot: opening Find wipes the
-            # whole cache before this runs.)
             ui._tools_up = False
             ui._cache[_u.FOOT_SLOT] = ''
-            ui.tft.fill_rect(0, TOOL_Y, _u.SCREEN_W, TOOL_H, ui.BG_DARK)
-        ui._draw_find()          # Find keeps its own single-line layout
+            ui._pro_list_geom = None
+            ui.tft.fill_rect(0, TAB_Y, _u.SCREEN_W, _u.SCREEN_H - TAB_Y, ui.BG_DARK)
+        draw_find(ui)
         return
-    if ui._sheet is not None and (ui._sheet != ui.node_tab or ui._selected_key() in (None, _u._NEW)):
+    draw_tab_bar(ui)
+    if ui._sheet not in (None, "menu") and (ui._sheet != ui.node_tab or ui._selected_key() in (None, _u._NEW)):
         sheet_close(ui)              # the tab changed or the list emptied under it
     ui._tools_up = True
     if ui._sheet is not None:
-        draw_rows(ui, LIST_ROWS - len(sheet_items(ui)))
-        _scrollbar(ui)
+        y0, _ = sheet_rect(ui)
+        _clamp(ui, y0)
+        draw_rows(ui, y0)
+        _scrollbar(ui, y0)
         draw_sheet(ui)
     else:
-        _clamp(ui)
-        draw_rows(ui)
-        _scrollbar(ui)
+        _clamp(ui, NODE_BOT)
+        draw_rows(ui, NODE_BOT)
+        _scrollbar(ui, NODE_BOT)
     draw_toolbar(ui)
 
 
@@ -411,8 +652,11 @@ _OPEN = {0: "Open chat", 1: "Open page", 2: "Open shell", 3: "Open hub"}   # by 
 
 def sheet_items(ui):
     """(label, key label, key bytes or None for the click, icon), top to bottom."""
+    if ui._sheet == "menu":
+        return (("Announce", "A", b'a', _u._ANTENNA),
+                ("Setup", "S", b's', _GEAR))
     items = [(_OPEN[ui.node_tab], "Enter", None, _u._TAB_ICONS[ui.node_tab]),
-             ("Favorite", "F", b'f', _FAV)]
+             ("Pin / Unpin", "F", b'f', _FAV)]
     if ui.node_tab == _u.TAB_MSG:
         items.append(("Ping", "P", b'p', _PING))
     items.append(("Delete", "D", b'd', _TRASH))
@@ -420,9 +664,23 @@ def sheet_items(ui):
 
 
 def sheet_rect(ui):
-    """(top y, item count): the sheet covers the list's last rows."""
+    """(top y, item count): the sheet sits cleanly above the close strip."""
     n = len(sheet_items(ui))
     return TOOL_Y - n * ROW_H, n
+
+
+def menu_open(ui):
+    """Open the compact bottom Menu sheet (Announce / Setup)."""
+    if ui.state != _u.STATE_NODES or ui._find:
+        return False
+    ui._sheet = "menu"
+    ui._sheet_scroll = getattr(ui, cur(ui)[1])
+    ui._pro_list_geom = None
+    ui._cache[SHEET_SLOT] = ''
+    ui._cache[_u.FOOT_SLOT] = ''
+    ui._cache[SBAR_SLOT] = ''
+    ui.dirty = True
+    return True
 
 
 def sheet_open(ui):
@@ -433,14 +691,13 @@ def sheet_open(ui):
     if not (0 <= sel < len(keys)) or keys[sel] == _u._NEW:
         return False
     ui._sheet = ui.node_tab
-    # Keep the row it is about in view: the last row above the sheet at most.
-    free = LIST_ROWS - len(sheet_items(ui))
-    scroll = getattr(ui, sa)
-    ui._sheet_scroll = scroll
-    if sel - scroll >= free:
-        setattr(ui, sa, sel - free + 1)
+    ui._sheet_scroll = getattr(ui, sa)
+    y0, _ = sheet_rect(ui)
+    _clamp(ui, y0)
+    ui._pro_list_geom = None
     ui._cache[SHEET_SLOT] = ''
     ui._cache[_u.FOOT_SLOT] = ''
+    ui._cache[SBAR_SLOT] = ''
     ui.dirty = True
     return True
 
@@ -452,10 +709,12 @@ def sheet_close(ui):
     ui._sheet = None
     if tab == ui.node_tab:
         setattr(ui, cur(ui)[1], ui._sheet_scroll)
-    for i in range(2, 2 + LIST_ROWS):
+    ui._pro_list_geom = None
+    for i in range(2, 10):
         ui._cache[i] = ''
     ui._cache[SHEET_SLOT] = ''
     ui._cache[_u.FOOT_SLOT] = ''
+    ui._cache[SBAR_SLOT] = ''
     ui.dirty = True
     return True
 
@@ -473,7 +732,7 @@ def sheet_act(ui, i):
 
 
 def sheet_key(ui, ch):
-    """A key while the sheet is up: it always closes. Backspace / Esc are
+    """A key while a sheet is up: it always closes. Backspace / Esc are
     consumed; anything else is then handled as it would be on the list."""
     sheet_close(ui)
     return ch == 0x08 or ch == 0x1B
@@ -489,40 +748,62 @@ def draw_sheet(ui):
     ink = ui.NEON_CYAN
     y0, n = sheet_rect(ui)
     items = sheet_items(ui)
-    width = _u.SBAR_X
-    tft.fill_rect(0, y0, width, n * ROW_H, paper)
+    tft.fill_rect(0, y0, _u.SCREEN_W, n * ROW_H, paper)
+    tft.fill_rect(0, y0, _u.SCREEN_W, 2, ink)
     for i in range(n):
         label, klabel, key, icon = items[i]
         y = y0 + i * ROW_H
-        tft.fill_rect(0, y, width, 2 if i == 0 else 1, ink)
-        ui._bitmap(icon, 14, y + (ROW_H - icon[1]) // 2, ink)
-        tft.text(ui.font, label, 34, y + 8, ink, paper)
-        _sd(ui, klabel, INFO_R - len(klabel) * SW, y + 10, ui.DIM_CYAN, paper)
+        ui._bitmap(icon, 16, y + (ROW_H - icon[1]) // 2, ink)
+        tft.text(ui.font, label, 38, y + 8, ink, paper)
+        _sd(ui, klabel, RIGHT_X - len(klabel) * SW, y + 10, ui.DIM_CYAN, paper)
 
 
-# --- chat ------------------------------------------------------------------------
-# A DM thread as blocks: consecutive messages from one sender, the time on the
-# block. One tuple per 16 px row, so ui.py's scrolling, cursor and row cache
-# carry on unchanged: (kind, mine, text, mid, flags, extra, status).
+# --- chat (Concept 3 — Calm Pocket-Reader Chat) ----------------------------------
+# Zero vertical side rails, zero repeated sender names, centered quiet time on
+# new blocks, open-paper Peer text + 26 px outlined media pills on the left,
+# solid-ink rounded Me bubbles + 26 px solid-ink media pills on the right, and
+# a single quiet delivery status beneath the final outgoing message of a turn.
+#
+# Each item in chat_lines(ui) is a real message item (never a dead header row):
+#   (kind, mine, content, mid, flags, cap, status, time_hdr)
 
-K_HDR = 0          # small "name . time" line opening a block
-K_INLINE = 1       # a whole one-line block: "name: text", time on the right
-K_TEXT = 2
-K_TOP = 3          # upper half of a media tile
-K_BOT = 4          # lower half
-F_LAST = 1         # last row of its block: carries the rule
+K_TEXT = 0
+K_IMG = 1
+K_VOICE = 2
 F_IMG = 2
 F_VOICE = 4
-F_FIRST = 8        # first row of its block: a gap is left above it
-GAP = 6            # px of paper between blocks (no rules: tried on the panel, cramped)
-CHAT_H = 256       # the body: what sixteen bare rows fill
-CHAT_Y = 42
-PEER_X = 6
-PEER_COLS = 28
-ME_X = 16
-ME_COLS = 26
-BLOCK_GAP = 600    # seconds of silence that end a block
-_MARKS = {1: "..", 2: "\xfb", 3: "!", 4: "~", 5: ">"}
+F_TURN = 8          # speaker switched from previous item (12 px turn air)
+CHAT_HDR_Y = 20
+CHAT_HDR_H = 24     # y 20..43, single inset hairline at y 43
+CHAT_Y = 46
+CHAT_BOT = 279
+CHAT_H = 234        # y 46..279
+CHAT_INPUT_Y = 280
+CHAT_PAD_X = 12
+CHAT_RIGHT_X = 228
+CHAT_BURST_GAP = 5  # px between consecutive items from same sender
+CHAT_TURN_GAP = 12  # px between speaker turns
+CHAT_TIME_H = 18    # centered 6x12 time + 6 px paper below
+CHAT_STATUS_H = 14  # 2 px air + 12 px 6x12 status below outgoing turn
+CHAT_PILL_H = 26
+CHAT_EXP_H = 14
+PEER_COLS = 24      # 192 px on open paper (x 12..203)
+ME_COLS = 20        # 160 px text + 20 px bubble pad = 180 px (x 48..227)
+BLOCK_GAP = 600     # seconds of silence that open a new time block
+
+_STATUS_TXT = {1: "Sending...", 2: "Delivered", 3: "Failed", 4: "Relayed", 5: "Sent"}
+
+# Minimal 1-bit glyphs for single-row 26 px media pills and composer send arrow
+_PIC10 = _u._icon((
+    "##########", "#........#", "#.##.....#", "#.##..#..#", "#....###.#",
+    "#..#.####.", "#.#######.", "#.#######.", "#........#", "##########"))
+_PLAY7 = _u._icon((
+    "##.....", "####...", "######.", "#######", "######.", "####...", "##....."))
+_STOP8 = _u._icon((
+    "########", "########", "########", "########", "########", "########", "########", "########"))
+_UP_ARROW = _u._icon((
+    "....##....", "...####...", "..######..", ".########.", "####..####",
+    "...####...", "...####...", "...####...", "...####...", "...####..."))
 
 
 def _markers(text):
@@ -540,139 +821,253 @@ def _markers(text):
     return text.strip(), caps
 
 
-def _block(ui, rows, msgs, mine, name):
-    cols = ME_COLS if mine else PEER_COLS
-    x0 = ME_X if mine else PEER_X
-    first = msgs[0]
-    tm = _u._fmt_time(first[2])
-    if len(msgs) == 1 and not first[4] and not first[5] and "\n" not in first[1]:
-        st = first[3] if (mine and first[3] in _MARKS) else 0
-        # My rows always keep two columns for the delivery mark: a proof
-        # arriving must change one row's mark, not reflow the thread.
-        right = (len(tm) * SW + 4 if tm else 0) + (2 * _u.CHAR_W + 4 if mine else 0)
-        line = name + ": " + first[1].replace("\r", "")
-        if len(line) * _u.CHAR_W <= cols * _u.CHAR_W - right:
-            rows.append((K_INLINE, mine, line, first[6], F_LAST | F_FIRST, tm, st))
-            return
-    rows.append((K_HDR, mine, name + (" \xfa " + tm if tm else ""), first[6], F_FIRST, "", 0))
+def _fmt_dur(cap):
+    """Format '[voice 5s]' -> '0:05', '[voice 75s]' -> '1:15', or pass through."""
+    c = (cap or "").strip()
+    if not c:
+        return "Voice"
+    tok = c.split(" ")[0]
+    if ":" in tok:
+        return tok[:8]
+    if tok.endswith("s") and tok[:-1].isdigit():
+        sec = int(tok[:-1])
+        return "%d:%02d" % (sec // 60, sec % 60)
+    return tok[:8]
+
+
+def _fmt_size(cap):
+    """Compact size token for Photo pill: '14k jpg' -> '14k'."""
+    c = (cap or "").strip()
+    if not c:
+        return ""
+    return c.split(" ")[0][:6]
+
+
+def chat_lines(ui):
+    """Build Concept 3 variable-height chat items for the open DM thread."""
+    msgs = ui.chat_history.get(ui.selected_peer, [])
+    items = []
+    prev_mine = None
+    prev_ts = None
     for m in msgs:
+        mine = bool(m[0])
+        ts = m[2]
+        st = m[3] if (mine and m[3] in _STATUS_TXT) else 0
+        mid = m[6]
         text, caps = _markers(m[1]) if (m[4] or m[5]) else (m[1], {})
-        st = m[3] if (mine and m[3] in _MARKS) else 0
-        mark_at = -1
+        need_time = (prev_ts is None) or (ts - prev_ts > BLOCK_GAP)
+        tm = _u._fmt_time(ts) if need_time else ""
+        turn = (prev_mine is not None) and (mine != prev_mine)
+
+        # If a new message continues the same outgoing block, move the quiet
+        # delivery status off the earlier non-failed item onto the newest one.
+        if mine and not turn and not need_time and items:
+            last = items[-1]
+            if last[1] and last[6] and last[6] != 3:
+                items[-1] = (last[0], last[1], last[2], last[3], last[4], last[5], 0, last[7])
+
+        first_of_msg = True
+        start_idx = len(items)
         if m[4]:
-            mark_at = len(rows)
-            cap = caps.get("image", "")
-            rows.append((K_TOP, mine, "image", m[6], F_IMG, cap, 0))
-            rows.append((K_BOT, mine, "image", m[6], F_IMG, cap, 0))
+            fl = F_IMG | (F_TURN if (first_of_msg and turn) else 0)
+            items.append((K_IMG, mine, (), mid, fl, _fmt_size(caps.get("image", "")), 0, tm if first_of_msg else ""))
+            first_of_msg = False
         if m[5]:
-            mark_at = len(rows)
-            cap = caps.get("voice", "")
-            cap = (cap + " - " if cap else "") + "tap to play"
-            rows.append((K_TOP, mine, "voice", m[6], F_VOICE, cap, 0))
-            rows.append((K_BOT, mine, "voice", m[6], F_VOICE, cap, 0))
+            fl = F_VOICE | (F_TURN if (first_of_msg and turn) else 0)
+            items.append((K_VOICE, mine, (), mid, fl, _fmt_dur(caps.get("voice", "")), 0, tm if first_of_msg else ""))
+            first_of_msg = False
         if text:
-            w = cols - 3 if mine else cols      # mark columns, kept whatever the status
+            w = ME_COLS if mine else PEER_COLS
+            wlines = []
             for para in text.replace("\r", "").split("\n"):
-                for wl in ui._wrap_text(para, w):
-                    rows.append((K_TEXT, mine, wl, m[6], 0, "", 0))
-            mark_at = len(rows) - 1
-        if st and mark_at >= 0:
-            r = rows[mark_at]
-            rows[mark_at] = (r[0], r[1], r[2], r[3], r[4], r[5], st)
-    r = rows[-1]
-    rows[-1] = (r[0], r[1], r[2], r[3], r[4] | F_LAST, r[5], r[6])
+                wlines.extend(ui._wrap_text(para, w))
+            # Split very long essays into 6-line chunks so every part fits inside CHAT_H.
+            for k in range(0, len(wlines), 6):
+                chunk = tuple(wlines[k:k + 6])
+                fl = F_TURN if (first_of_msg and turn) else 0
+                items.append((K_TEXT, mine, chunk, mid, fl, "", 0, tm if first_of_msg else ""))
+                first_of_msg = False
+        if st and len(items) > start_idx:
+            r = items[-1]
+            items[-1] = (r[0], r[1], r[2], r[3], r[4], r[5], st, r[7])
+        prev_mine = mine
+        prev_ts = ts
+    return items
 
 
-def _fit_up(lines, end):
-    """First row of the window that ends before row `end`: as many rows as
-    fit in the body, counting the gap above every block but the top one."""
+def _item_expired(ui, item):
+    if len(item) < 8:
+        return False
+    kind = item[0]
+    if kind == K_IMG:
+        return not ui._has_image(ui.selected_peer, item[3])
+    if kind == K_VOICE:
+        return not ui._has_audio(ui.selected_peer, item[3])
+    return False
+
+
+def _item_core_h(item, expired):
+    if len(item) < 8:
+        return _u.CHAR_H
+    kind = item[0]
+    if kind == K_TEXT:
+        n = max(1, len(item[2]))
+        base = 16 + (n - 1) * 18
+        return (base + 10) if item[1] else base
+    return CHAT_EXP_H if expired else CHAT_PILL_H
+
+
+def _item_total_h(ui, item):
+    if len(item) < 8:
+        return _u.CHAR_H
+    exp = _item_expired(ui, item)
+    h = _item_core_h(item, exp)
+    if item[7]:
+        h += CHAT_TIME_H
+    if item[6]:
+        h += CHAT_STATUS_H
+    return h
+
+
+def _item_gap(item, is_top):
+    if is_top or len(item) < 8:
+        return 0
+    if item[7] or (item[4] & F_TURN):
+        return CHAT_TURN_GAP
+    return CHAT_BURST_GAP
+
+
+def _fit_up(ui, items, end):
+    """First item index of the window ending before `end` inside CHAT_H."""
     h = 0
     s = end
-    ch = _u.CHAR_H
     while s > 0:
-        cost = ch + (GAP if (s < end and lines[s][4] & F_FIRST) else 0)
-        if h + cost > CHAT_H:
+        cand = items[s - 1]
+        ih = _item_total_h(ui, cand)
+        gap_below = _item_gap(items[s], False) if s < end else 0
+        if h + ih + gap_below > CHAT_H:
+            if s == end:
+                s -= 1       # always keep at least one item visible
             break
-        h += cost
+        h += ih + gap_below
         s -= 1
     return s
 
 
 def chat_max_scroll(ui):
-    """How far up the thread scrolls: until its first row is at the top.
-    With gaps the window holds fewer than sixteen rows, so ui.py's
-    `rows - 16` would leave the oldest lines out of reach."""
-    lines = ui._build_chat_lines()
+    """How far up the thread scrolls: until its oldest item is at the top."""
+    items = ui._build_chat_lines()
     h = 0
     n = 0
-    ch = _u.CHAR_H
-    for k in range(len(lines)):
-        cost = ch + (GAP if (k and lines[k][4] & F_FIRST) else 0)
+    for k in range(len(items)):
+        cost = _item_total_h(ui, items[k]) + _item_gap(items[k], k == 0)
         if h + cost > CHAT_H:
+            if n == 0:
+                n = 1
             break
         h += cost
         n = k + 1
-    return len(lines) - n
+    return max(0, len(items) - n)
 
 
-def chat_lines(ui):
-    msgs = ui.chat_history.get(ui.selected_peer, [])
-    peer = ui.peers.get(ui.selected_peer)
-    pname = _u._ascii((peer.get("name") if peer else None) or "?")[:8]
-    rows = []
-    i = 0
-    n = len(msgs)
-    while i < n:
-        mine = msgs[i][0]
-        j = i + 1
-        while j < n and msgs[j][0] == mine and msgs[j][2] - msgs[j - 1][2] <= BLOCK_GAP:
-            j += 1
-        _block(ui, rows, msgs[i:j], mine, "me" if mine else pname)
-        i = j
-    return rows
+def _draw_focus_frame(tft, x, y, w, h, ink):
+    """Clean 2 px outer focus frame for keyboard cursor on both paper & ink items."""
+    fx = max(1, x - 3)
+    fy = max(CHAT_Y, y - 3)
+    fw = min(_u.SBAR_X - fx, w + 6)
+    fh = min(CHAT_BOT - fy, h + 6)
+    _rrect_outline(tft, fx, fy, fw, fh, ink, 2)
+    _rrect_outline(tft, fx + 1, fy + 1, fw - 2, fh - 2, ink, 2)
 
 
-ME_BAR_X = 233
-
-
-# Tile icons: 20 px wide, drawn over the tile's two rows.
-_PIC = _u._icon((
-    ".##################.", "#..................#", "#..................#", "#...###............#",
-    "#..#####...........#", "#..#####...........#", "#...###......#.....#", "#...........###....#",
-    "#.....#....#####...#", "#....###..#######..#", "#...#####.########.#", "#..#################",
-    "#.##################", "#..................#", "#..................#", ".##################."))
-_WAVE = _u._icon((
-    ".........##.........", ".........##.........", ".....##..##.........", ".....##..##..##.....",
-    ".....##..##..##.....", ".##..##..##..##.....", ".##..##..##..##..##.", ".##..##..##..##..##.",
-    ".##..##..##..##..##.", ".##..##..##..##..##.", ".##..##..##..##.....", ".....##..##..##.....",
-    ".....##..##..##.....", ".....##..##.........", ".........##.........", ".........##........."))
-
-TILE_W = 150
-
-
-def _tile(ui, r, x0, y, fg, bg, expired):
-    """One 16 px half of a media tile; the two halves stack into a 30 px
-    framed box, so a tile cut by the window's edge still draws what is in
-    view."""
+def _draw_chat_item(ui, item, y, hl, expired, playing):
+    """Draw one Concept 3 chat item at top `y`. Returns (core_y, core_h) for touch."""
+    kind, mine, content, mid, flags, cap, status, tm = item
     tft = ui.tft
-    top = r[0] == K_TOP
-    h = 16 if top else 14
-    if top:
-        tft.text(ui.font, r[2], x0 + 32, y, fg, bg)
-        if expired:
-            tft.fill_rect(x0 + 32, y + 8, len(r[2]) * _u.CHAR_W, 1, fg)
-        tft.fill_rect(x0, y, TILE_W, 1, fg)
+    paper = ui.BG_DARK
+    ink = ui.NEON_CYAN
+    dim = ui.DIM_CYAN
+    CW = _u.CHAR_W
+
+    cy = y
+    if tm:
+        tx = (_u.SCREEN_W - len(tm) * SW) // 2
+        _sd(ui, tm, tx, cy, dim, paper)
+        cy += CHAT_TIME_H
+
+    core_h = _item_core_h(item, expired)
+    if kind == K_TEXT:
+        if mine:
+            max_len = max((len(l) for l in content), default=1)
+            bw = min(CHAT_RIGHT_X - 40, max_len * CW + 20)
+            bx = CHAT_RIGHT_X - bw
+            _rrect_fill(tft, bx, cy, bw, core_h, ink, 2)
+            for li, ln in enumerate(content):
+                tft.text(ui.font, ui._tb(ln), bx + 10, cy + 5 + li * 18, paper, ink)
+            if hl:
+                _draw_focus_frame(tft, bx, cy, bw, core_h, ink)
+        else:
+            max_len = max((len(l) for l in content), default=1)
+            bw = max_len * CW
+            bx = CHAT_PAD_X
+            for li, ln in enumerate(content):
+                tft.text(ui.font, ui._tb(ln), bx, cy + li * 18, ui.BODY_FG, paper)
+            if hl:
+                _draw_focus_frame(tft, bx - 2, cy, bw + 4, core_h, ink)
+    elif expired:
+        lbl = "Photo expired" if kind == K_IMG else "Voice expired"
+        tw = len(lbl) * SW
+        bx = (CHAT_RIGHT_X - tw) if mine else CHAT_PAD_X
+        _sd(ui, lbl, bx, cy + 1, dim, paper)
+        # Strikethrough over "Photo" / "Voice" (5 chars = 30 px)
+        tft.fill_rect(bx, cy + 6, 30, 1, dim)
+        if hl:
+            _draw_focus_frame(tft, bx - 2, cy, tw + 4, core_h, ink)
+    elif kind == K_IMG:
+        # Single-row 26 px rounded pill: [pic10] Photo [14k]
+        size_w = (len(cap) * SW + 6) if cap else 0
+        pw = max(84, 26 + 5 * CW + size_w + 10)
+        bx = (CHAT_RIGHT_X - pw) if mine else CHAT_PAD_X
+        if mine:
+            _rrect_fill(tft, bx, cy, pw, core_h, ink, 2)
+            fg, bg = paper, ink
+        else:
+            _rrect_outline(tft, bx, cy, pw, core_h, ink, 2)
+            fg, bg = ink, paper
+        ui._bitmap(_PIC10, bx + 10, cy + 8, fg)
+        tft.text(ui.font, "Photo", bx + 26, cy + 5, fg, bg)
+        if cap:
+            _sd(ui, cap, bx + 26 + 5 * CW + 6, cy + 7, fg, bg)
+        if hl:
+            _draw_focus_frame(tft, bx, cy, pw, core_h, ink)
     else:
-        _sd(ui, "expired" if expired else r[5], x0 + 32, y, fg, bg)
-        tft.fill_rect(x0, y + 13, TILE_W, 1, fg)
-    tft.fill_rect(x0, y, 1, h, fg)
-    tft.fill_rect(x0 + TILE_W - 1, y, 1, h, fg)
-    icon = _PIC if r[4] & F_IMG else _WAVE
-    off = 7 if top else -9           # the icon's 16 rows start 7 px into the tile
-    for dx, dy, w in icon[2]:
-        yy = dy + off
-        if 0 <= yy < h:
-            tft.fill_rect(x0 + 6 + dx, y + yy, w, 1, fg)
+        # Voice single-row 26 px rounded pill: [play7] 0:05  (or [stop8] Playing)
+        vtxt = "Playing" if playing else (cap or "Voice")
+        pw = max(84, 34 + len(vtxt) * CW + 12)
+        bx = (CHAT_RIGHT_X - pw) if mine else CHAT_PAD_X
+        solid = mine or playing
+        if solid:
+            _rrect_fill(tft, bx, cy, pw, core_h, ink, 2)
+            if mine and playing:
+                # Clear visual distinction when an outgoing voice note plays
+                _rrect_outline(tft, bx + 2, cy + 2, pw - 4, core_h - 4, paper, 1)
+            fg, bg = paper, ink
+        else:
+            _rrect_outline(tft, bx, cy, pw, core_h, ink, 2)
+            fg, bg = ink, paper
+        if playing:
+            ui._bitmap(_STOP8, bx + 12, cy + 9, fg)
+        else:
+            ui._bitmap(_PLAY7, bx + 12, cy + 9, fg)
+        tft.text(ui.font, ui._tb(vtxt), bx + 27, cy + 5, fg, bg)
+        if hl:
+            _draw_focus_frame(tft, bx, cy, pw, core_h, ink)
+
+    if status and status in _STATUS_TXT:
+        stxt = _STATUS_TXT[status]
+        _sd(ui, stxt, CHAT_RIGHT_X - 2 - len(stxt) * SW, cy + core_h + 2, dim, paper)
+
+    return cy, core_h
 
 
 def draw_chat(ui):
@@ -680,113 +1075,164 @@ def draw_chat(ui):
     paper = ui.BG_DARK
     ink = ui.NEON_CYAN
     W = _u.SCREEN_W
-    CH = _u.CHAR_H
-    CW = _u.CHAR_W
     peer = ui.peers.get(ui.selected_peer)
-    pname = _u._ascii(peer.get("name") or "?")[:20] if peer else "?"
-    phash = "[" + ui.selected_peer.hex()[:8] + "]"
-    ck = "C" + pname + phash
+    pname = _u._ascii(peer.get("name") or "?")[:17] if peer else "?"
+    phash = ui.selected_peer.hex()[:8]
+    ck = "C3C" + pname + phash
     if ui._cache[1] != ck:
         ui._cache[1] = ck
-        tft.fill_rect(0, TAB_Y, W, TAB_H, paper)
-        tft.text(ui.font, ui._tb("< " + pname), 4, TAB_Y + 3, ink, paper)
-        _sd(ui, phash, 232 - len(phash) * SW, TAB_Y + 5, ui.DIM_CYAN, paper)
-        tft.fill_rect(0, TAB_Y, W, 1, ui.DIM_CYAN)
-        tft.fill_rect(0, TAB_Y + TAB_H - 1, W, 1, ink)
-        tft.fill_rect(0, 299, W, 1, ui.DIM_CYAN)      # where the body frame's rail was
+        tft.fill_rect(0, CHAT_HDR_Y, W, CHAT_HDR_H, paper)
+        tft.text(ui.font, ui._tb("< " + pname), CHAT_PAD_X, CHAT_HDR_Y + 4, ink, paper)
+        _sd(ui, phash, CHAT_RIGHT_X - len(phash) * SW, CHAT_HDR_Y + 6, ui.DIM_CYAN, paper)
+        # Single quiet inset hairline (no top border!)
+        tft.fill_rect(CHAT_PAD_X, CHAT_HDR_Y + CHAT_HDR_H - 1, CHAT_RIGHT_X - CHAT_PAD_X, 1, ink)
+        # Clear breathing strip above body
+        tft.fill_rect(0, CHAT_HDR_Y + CHAT_HDR_H, W, CHAT_Y - (CHAT_HDR_Y + CHAT_HDR_H), paper)
+        ui._pro_chat_geom = None
 
-    lines = ui._build_chat_lines()
-    nrows = _u.BODY_ROWS - 1
-    total = len(lines)
+    items = ui._build_chat_lines()
+    total = len(items)
     max_scroll = chat_max_scroll(ui)
     if ui.chat_scroll > max_scroll:
         ui.chat_scroll = max_scroll
     view_end = max(0, total - ui.chat_scroll)
-    visible = lines[_fit_up(lines, view_end):view_end]
-    ui._chat_nvis = len(visible) or 1      # ui.py's cursor keys step over this many rows
+    visible = items[_fit_up(ui, items, view_end):view_end]
+    ui._chat_nvis = len(visible) or 1
     if ui.chat_cursor >= len(visible):
         ui.chat_cursor = len(visible) - 1
-    cur = visible[ui.chat_cursor] if ui.chat_cursor >= 0 else None
+
+    # Pre-calculate exact (y, total_h, expired, playing) for every visible item.
+    layout = []
+    y = CHAT_Y
+    for i, it in enumerate(visible):
+        gap = _item_gap(it, i == 0)
+        y += gap
+        exp = _item_expired(ui, it)
+        play = (it[0] == K_VOICE and not exp and bool(ui._audio_status and ui._playing_mid == (ui.selected_peer, it[3])))
+        th = _item_total_h(ui, it)
+        layout.append((y, th, exp, play))
+        y += th
+
+    geom = (ui.selected_peer, tuple((ly, lh) for ly, lh, _, _ in layout))
+    if getattr(ui, "_pro_chat_geom", None) != geom:
+        ui._pro_chat_geom = geom
+        tft.fill_rect(0, CHAT_Y, _u.SBAR_X, CHAT_H, paper)
+        for ci in range(2, 18):
+            ui._cache[ci] = ""
+
     vimg = {}
     vaud = {}
     vmsg = {}
-    width = _u.SBAR_X
     ys = []
-    y = CHAT_Y - CH
-    for i in range(nrows):
-        ci = i + 2
-        if i >= len(visible):
-            # The first free slot clears everything under the thread; the
-            # rest have nothing left to do.
-            ck = "-" + str(y + CH) if i == len(visible) else "-"
-            if ui._cache[ci] != ck:
-                ui._cache[ci] = ck
-                if i == len(visible) and y + CH < CHAT_Y + CHAT_H:
-                    tft.fill_rect(0, y + CH, width, CHAT_Y + CHAT_H - y - CH, paper)
-            continue
-        r = visible[i]
-        kind, mine, text, mid, flags, extra, status = r
-        gap = GAP if (i and flags & F_FIRST) else 0
-        y += CH + gap
-        ys.append(y)
-        vmsg[i] = mid
-        tile = kind >= K_TOP
-        expired = False
-        if tile:
-            if flags & F_IMG:
-                vimg[i] = mid
-                expired = (ui.selected_peer, mid) not in ui._image_cache
-            else:
-                vaud[i] = mid
-        hl = i == ui.chat_cursor or (tile and cur is not None and cur[0] >= K_TOP
-                                     and cur[3] == mid and (cur[4] & 6) == (flags & 6))
-        ck = (chr(48 + kind) + ("m" if mine else "p") + text + "\x00" + extra + "\x00"
-              + chr(48 + flags) + chr(48 + status) + ("H" if hl else "") + ("X" if expired else "")
-              + str(y) + ("g" if gap else ""))
-        if ui._cache[ci] == ck:
-            continue
-        ui._cache[ci] = ck
-        if gap:
-            tft.fill_rect(0, y - gap, width, gap, paper)
-        bg = ui.SEL_BG if hl else paper
-        fg = paper if hl else ui.BODY_FG
-        dim = paper if hl else ui.DIM_CYAN
-        x0 = ME_X if mine else PEER_X
-        xr = x0 + (ME_COLS if mine else PEER_COLS) * CW
-        tft.fill_rect(0, y, width, CH, bg)
-        tft.fill_rect(ME_BAR_X if mine else 0, y, 2, CH, fg)
-        if kind == K_HDR:
-            _sd(ui, text, x0, y + 2, dim, bg)
-        elif tile:
-            _tile(ui, r, x0, y, fg, bg, expired)
-        else:
-            tft.text(ui.font, ui._tb(text), x0, y, fg, bg)
-        x = xr
-        if kind == K_INLINE and extra:
-            x -= len(extra) * SW
-            _sd(ui, extra, x, y + 2, dim, bg)
-            x -= 4
-        if status and kind != K_BOT:
-            mk = _MARKS[status]
-            tft.text(ui.font, ui._tb(mk), x - len(mk) * CW, y, fg, bg)
-    ui._chat_ys = ys                       # row tops, for the touch layer
+    for i, it in enumerate(visible):
+        ly, lh, exp, play = layout[i]
+        vmsg[i] = it[3]
+        if it[0] == K_IMG:
+            vimg[i] = it[3]
+        elif it[0] == K_VOICE:
+            vaud[i] = it[3]
+        hl = (i == ui.chat_cursor)
+        core_y = ly + (CHAT_TIME_H if it[7] else 0)
+        core_h = _item_core_h(it, exp)
+        ys.append((core_y, core_h))
+
+        ci = 2 + i
+        if ci < 18:
+            ck = (it[0], it[1], it[2], it[3], it[5], it[6], it[7], hl, exp, play, ly)
+            if ui._cache[ci] == ck:
+                continue
+            ui._cache[ci] = ck
+        # Clear item band (plus 3 px halo for focus frame cleanup) without touching neighbours
+        clr_y = max(CHAT_Y, ly - 3)
+        clr_h = min(CHAT_BOT, ly + lh + 3) - clr_y
+        tft.fill_rect(0, clr_y, _u.SBAR_X, clr_h, paper)
+        _draw_chat_item(ui, it, ly, hl, exp, play)
+
+    for ci in range(2 + len(visible), 18):
+        ui._cache[ci] = "-"
+
+    ui._chat_ys = ys
     ui._visible_image_lines = vimg
     ui._visible_audio_lines = vaud
     ui._visible_msg_lines = vmsg
 
-    track = CHAT_H
+    # Quiet floating 2 px scroll thumb
     nvis = len(visible)
-    if total > nvis:
-        bar_h = max(6, track * nvis // total)
-        bar_y = CHAT_Y + (max_scroll - ui.chat_scroll) * (track - bar_h) // max(1, max_scroll)
-        sk = str(bar_y) + ":" + str(bar_h)
+    if total > nvis and nvis > 0:
+        bar_h = max(10, CHAT_H * nvis // total)
+        bar_y = CHAT_Y + (max_scroll - ui.chat_scroll) * (CHAT_H - bar_h) // max(1, max_scroll)
+        sk = (bar_y, bar_h)
     else:
-        sk = "none"
+        sk = None
     if ui._cache[_u.FOOT_SLOT] != sk:
         ui._cache[_u.FOOT_SLOT] = sk
-        tft.fill_rect(_u.SBAR_X, CHAT_Y, W - _u.SBAR_X, track, paper)
-        if total > nvis:
-            tft.fill_rect(_u.SBAR_X, bar_y, _u.SBAR_W, bar_h, ui.DIM_CYAN)
+        tft.fill_rect(_u.SBAR_X, CHAT_Y, W - _u.SBAR_X, CHAT_H, paper)
+        if sk is not None:
+            tft.fill_rect(_u.SBAR_X, sk[0], _u.SBAR_W, sk[1], ui.DIM_CYAN)
+
+
+def draw_chat_input(ui):
+    """Concept 3 floating composer at y 280..319: optional [Mic] pill + rounded
+    [Message] pill (with inverted [^] send pill when typing).
+
+    Fast-paths incremental typing: when chrome (mic/empty/on_img) is unchanged
+    and the user is typing/backspacing, only the 16 px text interior is cleared
+    and redrawn (2 calls instead of ~45, minimal dirty rect for e-ink)."""
+    inp = ui.cmd_buf.decode()
+    has_mic = ui.on_record_start is not None
+    on_img = (not inp) and ui.chat_cursor >= 0 and ui.chat_cursor in ui._visible_image_lines
+    prev = ui._cache[_u.INPUT_SLOT]
+    ck = ("CI", inp, has_mic, on_img)
+    if prev == ck:
+        return
+    ui._cache[_u.INPUT_SLOT] = ck
+
+    tft = ui.tft
+    paper = ui.BG_DARK
+    ink = ui.NEON_CYAN
+    W = _u.SCREEN_W
+    py = 284
+    ph = 30
+    ix, iw = (48, 180) if has_mic else (12, 216)
+
+    # Incremental typing fast path: chrome already painted in active-draft mode
+    if (inp and isinstance(prev, tuple) and len(prev) == 4 and prev[0] == "CI"
+            and bool(prev[1]) and prev[2] == has_mic):
+        sx = ix + iw - 28
+        tx = ix + 10
+        tw = sx - tx - 2
+        tft.fill_rect(tx, py + 7, tw, _u.CHAR_H, paper)
+        max_cols = (tw - 2) // _u.CHAR_W
+        vis = inp[-max_cols:] if len(inp) > max_cols else inp
+        tft.text(ui.font, ui._tb(vis), tx, py + 7, ink, paper)
+        return
+
+    tft.fill_rect(0, CHAT_INPUT_Y, W, _u.SCREEN_H - CHAT_INPUT_Y, paper)
+    ui._hint_zones = []
+
+    if has_mic:
+        _rrect_outline(tft, 12, py, 30, ph, ink, 2)
+        ui._bitmap(_u._MIC, 12 + (30 - _u._MIC[0]) // 2, py + (ph - _u._MIC[1]) // 2, ink)
+        if not inp:
+            ui._hint_zones.append((ui.state, 0, 45, b'0'))
+
+    _rrect_outline(tft, ix, py, iw, ph, ink, 2)
+    if inp:
+        # Solid-ink rounded send pill inside right end of input pill
+        sx = ix + iw - 28
+        _rrect_fill(tft, sx, py + 2, 26, ph - 4, ink, 2)
+        ui._bitmap(_UP_ARROW, sx + 8, py + 10, paper)
+        ui._hint_zones.append((ui.state, sx - 4, W, "send"))
+        max_cols = (sx - (ix + 10) - 4) // _u.CHAR_W
+        vis = inp[-max_cols:] if len(inp) > max_cols else inp
+        tft.text(ui.font, ui._tb(vis), ix + 10, py + 7, ink, paper)
+    else:
+        _sd(ui, "Message", ix + 10, py + 9, ui.DIM_CYAN, paper)
+        if on_img:
+            hint = "(ENT)view"
+            hx = ix + iw - 8 - len(hint) * SW
+            _sd(ui, hint, hx, py + 9, ink, paper)
+            ui._hint_zones.append((ui.state, hx - 4, W, "click"))
 
 
 # --- recording ---------------------------------------------------------------------
@@ -852,47 +1298,87 @@ def draw_recording(ui):
     tft.text(ui.font, _u._pad(s.center(_u.COLS)), 0, _u.INPUT_Y, ui.DIM_CYAN, paper)
 
 
-# --- Setup main page -----------------------------------------------------------
-# Two-line rows a finger can hit: the label small, the value under it. ui.py
-# keeps its own row numbering (_settings_idx: its click handler and the
-# "back to row N" jumps use it); on a 30-column screen that numbering spends
-# rows 13 and 15 on the second halves of the two hashes, which this layout
-# shows whole on one small-font line, so those two are never selected here.
+# --- Setup main page (Concept 3 — 3-Pill Category Setup: Radio | Device | ID) --
+# Categories derive directly from ui._settings_idx so keyboard Up/Down still
+# walks every setting in SETUP_IDX order seamlessly, while tapping the 3 rounded
+# pills jumps straight to Radio (5 items, zero scroll), Device (7-8 items), or
+# ID (3 items + QR hint, zero scroll).
 
-# ui.SETUP_ORDER with Touch feedback (ui._SET_HAPTICS, this deck only) after
-# the keyboard light: screen 1 is the two transports and the feel toggles,
-# screen 2 what the deck does on its own and who you are.
 SETUP_IDX = (0, 1, 3, 10, 9, 4, 5, _u._SET_HAPTICS, 6, 7, 8, 11, 2, 12, 14)
-SETUP_ROWS = 8
+_SETUP_IDX_SD = (0, 1, 3, 10, 9, 4, 5, _u._SET_HAPTICS, 6, 7, 8, 11, _u._SET_SD_CHATS, 2, 12, 14)
+SETUP_ROWS = 7
+SETUP_CAT_Y = 44
+SETUP_CAT_H = 22
+SETUP_BODY_Y = 74
+SETUP_BODY_BOT = 282
+SETUP_BACK_Y = 286
+_SETUP_CATS = (("Radio", 12, 66), ("Device", 84, 74), ("ID", 164, 64))
+
+
+def setup_idx(ui):
+    return _SETUP_IDX_SD if getattr(ui, "_sd_present", False) else SETUP_IDX
 
 
 def setup_row(ui):
     """The shown row of ui._settings_idx (an idx with no row of its own
     counts as the row before it)."""
+    idxs = setup_idx(ui)
     idx = ui._settings_idx
-    if idx in SETUP_IDX:
-        return SETUP_IDX.index(idx)
+    if idx in idxs:
+        return idxs.index(idx)
     r = 0
-    for k in range(len(SETUP_IDX)):
-        if SETUP_IDX[k] <= idx:
+    for k in range(len(idxs)):
+        if idxs[k] <= idx:
             r = k
     return r
 
 
-def setup_step(ui, d):
+def setup_cat_bounds(ui):
+    """Inclusive-exclusive (start, end) slice in setup_idx(ui) for each of the
+    3 categories: Radio (0..5), Device (5..n-3), ID (n-3..n)."""
+    n = len(setup_idx(ui))
+    return ((0, 5), (5, n - 3), (n - 3, n))
+
+
+def setup_cat(ui):
+    """Active category index (0=Radio, 1=Device, 2=ID) from current selection."""
     r = setup_row(ui)
-    if 0 <= r + d < len(SETUP_IDX):
+    bounds = setup_cat_bounds(ui)
+    for c in range(3):
+        if bounds[c][0] <= r < bounds[c][1]:
+            return c
+    return 0
+
+
+def setup_select_cat(ui, cat):
+    """Jump to the first item of category `cat` (0=Radio, 1=Device, 2=ID)."""
+    bounds = setup_cat_bounds(ui)
+    if not (0 <= cat < 3):
+        return False
+    idxs = setup_idx(ui)
+    ui._settings_idx = idxs[bounds[cat][0]]
+    ui._settings_scroll = 0
+    ui._setup_armed = -1
+    ui._pro_setup_geom = None
+    ui.dirty = True
+    return True
+
+
+def setup_step(ui, d):
+    idxs = setup_idx(ui)
+    r = setup_row(ui)
+    if 0 <= r + d < len(idxs):
         r += d
-    ui._settings_idx = SETUP_IDX[r]
+    ui._settings_idx = idxs[r]
 
 
 def setup_items(ui):
     """(label, value, opens a sub-page, value in the small font), in
-    SETUP_IDX order. The values are ui._draw_settings_main's."""
+    setup_idx(ui) order. The values are ui._draw_settings_main's."""
     wifi = ui._wifi_value(ip=False, width=27)
     v = ui._volume
     c = ui._lora_cfg
-    return (
+    head = (
         ("WiFi", wifi, ui._backbone == "off", False),
         ("Backbone", ui._tcp_target or ui._tcp_default, True, False),
         ("LoRa", "paused (backbone)" if ui._tcp_enabled else "Online" if ui.lora_online else "OFFLINE - select to reset", False, False),
@@ -905,10 +1391,14 @@ def setup_items(ui):
         ("Sleep", ui._timeout_label(), False, False),
         ("Wake", ui._wake_label(), False, False),
         ("Time zone", _u._tz_label(ui._tz_min), False, False),
+    )
+    sd = (("Save chats to SD", "ON" if ui._save_chats_sd else "OFF", False, False),) if getattr(ui, "_sd_present", False) else ()
+    tail = (
         ("Name", ui.node_name, True, False),
         ("Addr", ui.my_address or "?", bool(ui.my_lxma_uri), True),
         ("Id", ui.my_identity_hash or "?", False, True),
     )
+    return head + sd + tail
 
 
 def settings_page(ui):
@@ -917,202 +1407,759 @@ def settings_page(ui):
     what this layout's header band left above that."""
     if ui._setup_up and ui._settings_page != _u._SET_MAIN:
         ui._setup_up = False
+        ui._pro_setup_geom = None
         ui.tft.fill_rect(0, TAB_Y, _u.SCREEN_W, _u.BODY_Y - TAB_Y, ui.BG_DARK)
 
 
 def sub_header(ui, text):
-    """A Setup sub-page's title row, as the same band the main page has:
-    "< title" with a rule under it. Tapping it leaves the page -- the only
-    way back a finger has, and on the text pages the only obvious one at
-    all: Backspace edits there and this board has no Esc key."""
-    ck = "H" + text
+    """A Setup sub-page's title row in Concept 3 style: borderless top,
+    '< title' at x=12, single inset hairline at y=43."""
+    ck = "H3" + text
     if ui._cache[1] == ck:
         return False
     ui._cache[1] = ck
     tft = ui.tft
     W = _u.SCREEN_W
-    tft.fill_rect(0, TAB_Y, W, TAB_H, ui.BG_DARK)
-    s = text if text.startswith("<") else "< " + text      # some titles bring their own arrow
-    if len(s) <= 29:
-        tft.text(ui.font, ui._tb(s), 4, TAB_Y + 3, ui.NEON_CYAN, ui.BG_DARK)
+    paper = ui.BG_DARK
+    ink = ui.NEON_CYAN
+    tft.fill_rect(0, CHAT_HDR_Y, W, CHAT_HDR_H, paper)
+    s = text if text.startswith("<") else "< " + text
+    if len(s) <= 27:
+        tft.text(ui.font, ui._tb(s), PAD_X, CHAT_HDR_Y + 4, ink, paper)
     else:
-        _sd(ui, s[:39], 4, TAB_Y + 5, ui.NEON_CYAN, ui.BG_DARK)   # too long for the main font
-    tft.fill_rect(0, TAB_Y + TAB_H - 1, W, 1, ui.NEON_CYAN)
+        _sd(ui, s[:36], PAD_X, CHAT_HDR_Y + 6, ink, paper)
+    tft.fill_rect(PAD_X, CHAT_HDR_Y + CHAT_HDR_H - 1, RIGHT_X - PAD_X, 1, ink)
     return True
+
+
+def _draw_toggle_pill(ui, txt, rx, y, sel):
+    """Crisp 1-bit rounded toggle pill: solid ink for ON/AUTO, outlined for OFF/manual."""
+    tft = ui.tft
+    paper = ui.BG_DARK
+    ink = ui.NEON_CYAN
+    on = txt in ("ON", "AUTO")
+    pw = len(txt) * SW + 12
+    px = rx - pw
+    if on:
+        fill = paper if sel else ink
+        fg = ink if sel else paper
+        _rrect_fill(tft, px, y, pw, 16, fill, 2)
+        _sd(ui, txt, px + 6, y + 2, fg, fill)
+    else:
+        fg = paper if sel else ink
+        bg = ui.SEL_BG if sel else paper
+        _rrect_outline(tft, px, y, pw, 16, fg, 2)
+        _sd(ui, txt, px + 6, y + 2, fg, bg)
+    return px
+
+
+def _draw_vol_bar(ui, vol, rx, y, sel):
+    """Minimal 10-step visual volume bar + digit right-aligned to rx."""
+    tft = ui.tft
+    fg = ui.BG_DARK if sel else ui.NEON_CYAN
+    bg = ui.SEL_BG if sel else ui.BG_DARK
+    ds = str(vol)
+    dx = rx - len(ds) * SW
+    _sd(ui, ds, dx, y + 1, fg, bg)
+    bx = dx - 6 - 56
+    _rrect_outline(tft, bx, y + 3, 56, 8, fg, 1)
+    fw = 52 * vol // 10
+    if fw > 0:
+        tft.fill_rect(bx + 2, y + 5, fw, 4, fg)
+    return bx
+
+
+def _setup_is_long(label, value, small):
+    if small or label in ("Backbone", "LoRa cfg"):
+        return True
+    if label == "WiFi" and len(value) > 12:
+        return True
+    if label == "LoRa" and len(value) > 10:
+        return True
+    return False
+
+
+def _setup_row_h(cat, item):
+    label, value, sub, small = item
+    if cat == 1:
+        return 29
+    return 44 if _setup_is_long(label, value, small) else 36
+
+
+def setup_row_rects(ui):
+    """Compute (vis_rows, rects, cat, sc, n) for the active Setup category."""
+    cat = setup_cat(ui)
+    items = setup_items(ui)
+    idxs = setup_idx(ui)
+    c0, c1 = setup_cat_bounds(ui)[cat]
+    cat_items = items[c0:c1]
+    cat_idxs = idxs[c0:c1]
+    n = len(cat_items)
+    sel_local = setup_row(ui) - c0
+    sc = getattr(ui, "_setup_cat_scroll", 0)
+    if sc < 0 or sc >= n:
+        sc = 0
+    if sel_local < sc:
+        sc = sel_local
+    while sc < sel_local:
+        y_chk = SETUP_BODY_Y
+        fit = 0
+        for k in range(sc, n):
+            rh = _setup_row_h(cat, cat_items[k])
+            if y_chk + rh > SETUP_BODY_BOT:
+                break
+            y_chk += rh
+            fit += 1
+        if sel_local < sc + fit:
+            break
+        sc += 1
+    while sc > 0:
+        y_chk = SETUP_BODY_Y
+        fit = 0
+        for k in range(sc - 1, n):
+            rh = _setup_row_h(cat, cat_items[k])
+            if y_chk + rh > SETUP_BODY_BOT:
+                break
+            y_chk += rh
+            fit += 1
+        if sc - 1 + fit >= n:
+            sc -= 1
+        else:
+            break
+    vis = []
+    rects = []
+    y = SETUP_BODY_Y
+    for k in range(sc, n):
+        rh = _setup_row_h(cat, cat_items[k])
+        if y + rh > SETUP_BODY_BOT:
+            break
+        vis.append((k, y, rh))
+        rects.append((y, rh, cat_idxs[k]))
+        y += rh
+    return vis, rects, cat, sc, n, c0, sel_local, cat_items, cat_idxs
 
 
 def draw_setup(ui):
     tft = ui.tft
     paper = ui.BG_DARK
     ink = ui.NEON_CYAN
+    dim = ui.DIM_CYAN
     W = _u.SCREEN_W
-    if ui._cache[1] != "S<":
-        ui._cache[1] = "S<"
-        tft.fill_rect(0, TAB_Y, W, TAB_H, paper)
-        tft.text(ui.font, "< Setup", 4, TAB_Y + 3, ink, paper)
-        tft.fill_rect(0, TAB_Y, W, 1, ui.DIM_CYAN)
-        tft.fill_rect(0, TAB_Y + TAB_H - 1, W, 1, ink)
-        tft.fill_rect(0, TOOL_Y, W, 2, paper)          # the sub-pages' frame rail and arms end here
+    vis, rects, cat, sc, n, c0, sel_local, cat_items, cat_idxs = setup_row_rects(ui)
+    ui._setup_cat_scroll = sc
+    ui._settings_scroll = c0 + sc
+
+    # Header + 3 category pills (cached in slot 1)
+    hck = "S3:" + str(cat)
+    if ui._cache[1] != hck:
+        ui._cache[1] = hck
+        tft.fill_rect(0, TAB_Y, W, SETUP_BODY_Y - TAB_Y, paper)
+        tft.text(ui.font, "< Setup", PAD_X, TAB_Y + 3, ink, paper)
+        for ci_cat, (clbl, px, pw) in enumerate(_SETUP_CATS):
+            act = ci_cat == cat
+            if act:
+                _rrect_fill(tft, px, SETUP_CAT_Y, pw, SETUP_CAT_H, ui.SEL_BG, 2)
+                fg, bg = paper, ui.SEL_BG
+            else:
+                _rrect_outline(tft, px, SETUP_CAT_Y, pw, SETUP_CAT_H, ink, 2)
+                fg, bg = ink, paper
+            tx = px + (pw - len(clbl) * SW) // 2
+            _sd(ui, clbl, tx, SETUP_CAT_Y + 5, fg, bg)
+        ui._pro_setup_geom = None
         ui._cache[SBAR_SLOT] = ''
     ui._setup_up = True
-    items = setup_items(ui)
-    n = len(items)
-    sel = setup_row(ui)
-    sc = ui._settings_scroll
-    if sel < sc:
-        sc = sel
-    elif sel >= sc + SETUP_ROWS:
-        sc = sel - SETUP_ROWS + 1
-    sc = max(0, min(sc, n - SETUP_ROWS))
-    ui._settings_scroll = sc
-    width = _u.SBAR_X
-    for i in range(SETUP_ROWS):
-        y = LIST_Y + i * ROW_H
-        label, value, sub, small = items[sc + i]
-        on = sc + i == sel
-        ck = ("\x01" if on else "") + label + "\x00" + value + ("\x02" if sub else "")
-        if ui._cache[i + 2] == ck:
+
+    qr_hint = (cat == 2 and bool(ui.my_lxma_uri))
+    geom = (cat, sc, qr_hint, tuple((ly, rh) for _, ly, rh in vis))
+    if getattr(ui, "_pro_setup_geom", None) != geom:
+        ui._pro_setup_geom = geom
+        tft.fill_rect(0, SETUP_BODY_Y, _u.SBAR_X, SETUP_BODY_BOT - SETUP_BODY_Y, paper)
+        for slot in range(2, 10):
+            ui._cache[slot] = ''
+        if qr_hint:
+            _rrect_outline(tft, PAD_X, 224, RIGHT_X - PAD_X, 30, ink, 2)
+            s = "Tap Addr to show QR"
+            _sd(ui, s, PAD_X + (RIGHT_X - PAD_X - len(s) * SW) // 2, 233, dim, paper)
+
+    for i, (k, ly, rh) in enumerate(vis):
+        label, value, sub, small = cat_items[k]
+        sidx = cat_idxs[k]
+        on = (k == sel_local)
+        ck = ("SR", cat, ly, on, label, value, sub, small, ui._volume if label == "Volume" else -1)
+        if ui._cache[2 + i] == ck:
             continue
-        ui._cache[i + 2] = ck
-        bg = ui.SEL_BG if on else paper
-        fg = paper if on else ink
-        dim = paper if on else ui.DIM_CYAN
-        tft.fill_rect(0, y, width, ROW_H - 1, bg)
-        tft.fill_rect(0, y + ROW_H - 1, width, 1, ui.DIM_CYAN)
-        _sd(ui, label, MARGIN, y + 3, dim, bg)
-        if small:
-            _sd(ui, value[:33], MARGIN, y + 17, fg, bg)
-        elif value:
-            tft.text(ui.font, ui._tb(value[:25 if sub else 27]), MARGIN, y + 15, fg, bg)
-        if sub:
-            ui._bitmap(_u._SUBPAGE, 222, y + (ROW_H - _u._SUBPAGE[1]) // 2, fg)
-    ck = (n, sc)
-    if ui._cache[SBAR_SLOT] != ck:
-        ui._cache[SBAR_SLOT] = ck
-        track = SETUP_ROWS * ROW_H
-        tft.fill_rect(_u.SBAR_X, LIST_Y, W - _u.SBAR_X, track, paper)
-        tft.fill_rect(_u.SBAR_X, LIST_Y + sc * track // n, _u.SBAR_W, max(6, track * SETUP_ROWS // n), ui.DIM_CYAN)
-    if ui._cache[_u.FOOT_SLOT] != "\x03setup":
-        ui._cache[_u.FOOT_SLOT] = "\x03setup"
-        ui._draw_settings_bottom_bar(False)    # back only: rows act under the finger
+        ui._cache[2 + i] = ck
+        tft.fill_rect(0, ly, _u.SBAR_X, rh, paper)
+        if on:
+            _rrect_fill(tft, CARD_X, ly + 1, CARD_W, rh - 2, ui.SEL_BG, 2)
+            fg, bg, sfg = paper, ui.SEL_BG, paper
+        else:
+            fg, bg, sfg = ink, paper, dim
+
+        if _setup_is_long(label, value, small) and cat != 1:
+            tft.text(ui.font, ui._tb(label), PAD_X, ly + 4, fg, bg)
+            if sub:
+                ui._bitmap(_u._SUBPAGE, 222, ly + 8, fg)
+            _sd(ui, value[:34], PAD_X, ly + 24, sfg, bg)
+        else:
+            ty = ly + (rh - _u.CHAR_H) // 2
+            tft.text(ui.font, ui._tb(label), PAD_X, ty, fg, bg)
+            rx = RIGHT_X
+            if sub:
+                ui._bitmap(_u._SUBPAGE, 222, ly + (rh - _u._SUBPAGE[1]) // 2, fg)
+                rx = 214
+            if value in ("ON", "OFF", "AUTO", "manual"):
+                _draw_toggle_pill(ui, value, rx, ly + (rh - 16) // 2, on)
+            elif label == "Volume":
+                _draw_vol_bar(ui, ui._volume, rx, ly + (rh - 14) // 2, on)
+            elif label != "Radio stats" and value:
+                vtxt = value[:18]
+                _sd(ui, vtxt, rx - len(vtxt) * SW, ty + 2, sfg, bg)
+
+    for slot in range(2 + len(vis), 10):
+        ui._cache[slot] = '-'
+    ui._setup_row_rects = rects
+
+    # Quiet floating 2 px scroll thumb (only when category overflows)
+    sb_ck = (cat, n, len(vis), sc)
+    if ui._cache[SBAR_SLOT] != sb_ck:
+        ui._cache[SBAR_SLOT] = sb_ck
+        track = SETUP_BODY_BOT - SETUP_BODY_Y
+        tft.fill_rect(_u.SBAR_X, SETUP_BODY_Y, W - _u.SBAR_X, track, paper)
+        if n > len(vis) and len(vis) > 0:
+            sh = max(12, track * len(vis) // n)
+            sy = SETUP_BODY_Y + sc * (track - sh) // max(1, n - len(vis))
+            tft.fill_rect(_u.SBAR_X, sy, _u.SBAR_W, sh, dim)
+
+    # Bottom floating < Back pill
+    if ui._cache[_u.FOOT_SLOT] != "\x03setup3":
+        ui._cache[_u.FOOT_SLOT] = "\x03setup3"
+        tft.fill_rect(0, SETUP_BODY_BOT, W, _u.SCREEN_H - SETUP_BODY_BOT, paper)
+        _rrect_outline(tft, PAD_X, SETUP_BACK_Y, 72, 26, ink, 2)
+        _sd(ui, "< Back", PAD_X + (72 - 6 * SW) // 2, SETUP_BACK_Y + 7, ink, paper)
+        ui._hint_zones = [(ui.state, 0, 92, b'\x08')]
 
 
-# --- RRC: header band and the panel ------------------------------------------------
-# rrc_ui.py keeps the panel's state and logic (what the rows are, the cursor,
-# what a click does, its part cache); these only draw. The box and its five
-# 32 px rows come from rrc_ui's PANEL_* constants, which take the Pro's values
-# when this module is active.
+# --- RRC (Concept 3 — Calm Hub Console, Group Chat, Room & Member Sheets) --------
+# rrc_ui.py keeps state, key handling and client callbacks; these functions
+# draw the Pro's borderless inset-hairline headers, open-paper hub prose,
+# group chat with solid-ink own bubbles, calm full-width room/member sheets,
+# and floating rounded bottom docks/composers.
 
-def rrc_header(ui, left, right):
-    """The hub console's and the room's title row as the band the other
-    screens have: left in the main font, a note on the right in the small one."""
-    ck = "R" + left + "\x01" + right
+RRC_BODY_Y = 46
+RRC_BODY_BOT = 278
+RRC_DOCK_Y = 280
+RRC_ROOM_ROW_H = 44
+RRC_MEM_ROW_H = 34
+RRC_PANEL_TOP = 52
+RRC_PANEL_BOT = 276
+BROWSER_PAD_X = 8
+BROWSER_COLS = 28
+BROWSER_Y = 48
+BROWSER_ROWS = 14
+BROWSER_DOCK_Y = 280
+
+_TRI_UP = _u._icon((
+    "...#...",
+    "..###..",
+    ".#####.",
+    "#######",
+))
+_TRI_DN = _u._icon((
+    "#######",
+    ".#####.",
+    "..###..",
+    "...#...",
+))
+_RELOAD_IC = _u._icon((
+    "...#####...",
+    "..##...##..",
+    ".##.....#..",
+    ".#......##.",
+    ".#....####.",
+    ".#.........",
+    ".#.......#.",
+    ".##.....##.",
+    "..##...##..",
+    "...#####...",
+))
+
+
+def draw_dotted_underline(tft, x, y, w, c):
+    """Subtle 1 px dotted underline under an unfocused NomadNet link span."""
+    for dx in range(0, w, 2):
+        tft.fill_rect(x + dx, y, 1, 1, c)
+
+
+def draw_browser_footer(ui, pos, on_link):
+    """Concept 3 Option 1B browser dock (y=280..319):
+    [< Back]  [▲ Link ▼ -> ▲ 2/4 ▼]  [↻ Reload -> solid Open]."""
+    tft = ui.tft
+    paper = ui.BG_DARK
+    ink = ui.NEON_CYAN
+    W = _u.SCREEN_W
+    st = ui.browser_status
+    nlinks = len(ui.browser_links)
+    ck = ("BF1B", st or "", pos, on_link, nlinks > 0)
+    if ui._cache[_u.FOOT_SLOT] == ck:
+        return
+    ui._cache[_u.FOOT_SLOT] = ck
+    tft.fill_rect(0, BROWSER_DOCK_Y, W, _u.SCREEN_H - BROWSER_DOCK_Y, paper)
+    ui._hint_zones = []
+    py, ph = 284, 30
+    if st:
+        _rrect_outline(tft, PAD_X, py, RIGHT_X - PAD_X, ph, ink, 2)
+        s = st[:32]
+        _sd(ui, s, PAD_X + (RIGHT_X - PAD_X - len(s) * SW) // 2, py + 9, ink, paper)
+        if getattr(ui, "_browser_status_until", 0):
+            ui._hint_zones.append((ui.state, 0, W, "browser_dismiss"))
+        return
+    # Left: [< Back] (60 px)
+    _rrect_outline(tft, 12, py, 60, ph, ink, 2)
+    _sd(ui, "< Back", 12 + (60 - 6 * SW) // 2, py + 9, ink, paper)
+    ui._hint_zones.append((ui.state, 0, 75, b'\x08'))
+    # Middle: [▲ Link ▼] / [▲ 2/4 ▼] (80 px), shown when page has links
+    if nlinks > 0:
+        mx, mw = 78, 80
+        _rrect_outline(tft, mx, py, mw, ph, ink, 2)
+        ui._bitmap(_TRI_UP, mx + 8, py + 13, ink)
+        mid = pos.strip() if (on_link and pos) else "Link"
+        _sd(ui, mid, mx + (mw - len(mid) * SW) // 2, py + 9, ink, paper)
+        ui._bitmap(_TRI_DN, mx + mw - 15, py + 13, ink)
+        ui._hint_zones.append((ui.state, 75, mx + mw // 2, b'p'))
+        ui._hint_zones.append((ui.state, mx + mw // 2, 161, b'n'))
+    # Right: [↻ Reload] outlined -> [Open] solid-ink (64 px)
+    rx, rw = 164, 64
+    if on_link:
+        _rrect_fill(tft, rx, py, rw, ph, ui.SEL_BG, 2)
+        lbl = "Open"
+        tft.text(ui.font, lbl, rx + (rw - len(lbl) * _u.CHAR_W) // 2, py + 7, paper, ui.SEL_BG)
+        ui._hint_zones.append((ui.state, 161, W, "click"))
+    else:
+        _rrect_outline(tft, rx, py, rw, ph, ink, 2)
+        ui._bitmap(_RELOAD_IC, rx + 6, py + 10, ink)
+        _sd(ui, "Reload", rx + 21, py + 9, ink, paper)
+        ui._hint_zones.append((ui.state, 161, W, b'r'))
+
+
+def rrc_header(ui, left, right, pill_right=False):
+    """Concept 3 header band: borderless top, '< title' at x=12, optional
+    quiet note or tappable rounded pill on the right, single inset hairline at y=43."""
+    ck = ("R3", left, right, pill_right)
     if ui._cache[1] == ck:
         return
     ui._cache[1] = ck
     tft = ui.tft
     W = _u.SCREEN_W
     paper = ui.BG_DARK
-    tft.fill_rect(0, TAB_Y, W, TAB_H, paper)
-    right = right[:24]
-    rx = 232 - len(right) * SW
-    room = ((rx - 8) if right else 232) - 4
-    tft.text(ui.font, ui._tb(_u._ascii(left)[:room // _u.CHAR_W]), 4, TAB_Y + 3, ui.NEON_CYAN, paper)
-    if right:
-        _sd(ui, right, rx, TAB_Y + 5, ui.DIM_CYAN, paper)
-    tft.fill_rect(0, TAB_Y + TAB_H - 1, W, 1, ui.NEON_CYAN)
+    ink = ui.NEON_CYAN
+    tft.fill_rect(0, CHAT_HDR_Y, W, CHAT_HDR_H, paper)
+    right = (right or "")[:(18 if pill_right else 24)]
+    if right and pill_right:
+        pw = len(right) * SW + 14
+        px = RIGHT_X - pw
+        _rrect_outline(tft, px, CHAT_HDR_Y + 2, pw, 18, ink, 2)
+        _sd(ui, right, px + 7, CHAT_HDR_Y + 5, ink, paper)
+        room = px - PAD_X - 8
+    elif right:
+        rx = RIGHT_X - len(right) * SW
+        _sd(ui, right, rx, CHAT_HDR_Y + 6, ui.DIM_CYAN, paper)
+        room = rx - PAD_X - 8
+    else:
+        room = RIGHT_X - PAD_X
+    tft.text(ui.font, ui._tb(_u._ascii(left)[:max(1, room // _u.CHAR_W)]), PAD_X, CHAT_HDR_Y + 4, ink, paper)
+    tft.fill_rect(PAD_X, CHAT_HDR_Y + CHAT_HDR_H - 1, RIGHT_X - PAD_X, 1, ink)
 
 
-def draw_rrc_panel(ui):
-    """The room picker or the member panel: one box, two-line rows."""
+def draw_rrc_hub(ui):
+    """Concept 3 Hub Console body + floating [# Rooms · N] [Join] dock."""
     import rrc_ui as R
     tft = ui.tft
     paper = ui.BG_DARK
     ink = ui.NEON_CYAN
-    band = ui.SEL_BG
-    X = R.PANEL_X
-    Y = R.PANEL_Y
-    W = R.PANEL_W
-    H = R.PANEL_H
-    n_rows = R.PANEL_ROWS
+    dim = ui.DIM_CYAN
+    W = _u.SCREEN_W
+
+    if ui._rrc_panel:
+        draw_rrc_panel(ui)
+        return
+
+    if ui._rrc_hub_name:
+        rrc_header(ui, "< " + ui._rrc_hub_name, ui._rrc_status or "")
+    else:
+        rrc_header(ui, "< " + (ui._rrc_status or "connecting..."), "")
+
+    # Open-paper hub prose wrapped cleanly to 27 cols inside 12 px margins
+    rows = (RRC_BODY_BOT - RRC_BODY_Y) // _u.CHAR_H
+    flat = []
+    for _k, _nick, _txt in ui._rrc_lines:
+        _body = _txt
+        if _k == "msg" and _nick:
+            _body = _nick + "> " + _txt
+        elif _k == "action" and _nick:
+            _body = "* " + _nick + " " + _txt
+        for _para in _body.split("\n"):
+            flat.extend(ui._wrap_text(_u._ascii_keep_spacing(_para), 27))
+    start = max(0, len(flat) - rows - ui._rrc_scroll_chat)
+    lines = flat[start:start + rows]
+    for i in range(rows):
+        y = RRC_BODY_Y + 2 + i * _u.CHAR_H
+        txt = lines[i] if i < len(lines) else ""
+        ck = ("RH", y, txt)
+        if ui._cache[2 + i] == ck:
+            continue
+        ui._cache[2 + i] = ck
+        tft.fill_rect(0, y, _u.SBAR_X, _u.CHAR_H, paper)
+        if txt:
+            tft.text(ui.font, ui._tb(txt), PAD_X, y, ink, paper)
+
+    # Clear strip above dock
+    draw_rrc_hub_dock(ui)
+
+
+def draw_rrc_hub_dock(ui):
+    """Floating bottom dock on Hub Console: [# Rooms · N] [Join], or #room prompt."""
+    tft = ui.tft
+    paper = ui.BG_DARK
+    ink = ui.NEON_CYAN
+    W = _u.SCREEN_W
+    if ui._rrc_prompt:
+        ui._cache[_u.FOOT_SLOT] = ''
+        tft.fill_rect(0, RRC_DOCK_Y, W, _u.SCREEN_H - RRC_DOCK_Y, paper)
+        _rrect_outline(tft, PAD_X, 284, RIGHT_X - PAD_X, 30, ink, 2)
+        sx = RIGHT_X - 28
+        _rrect_fill(tft, sx, 286, 26, 26, ink, 2)
+        ui._bitmap(_UP_ARROW, sx + 8, 294, paper)
+        inp = "#" + ui._rrc_input
+        max_cols = (sx - (PAD_X + 10) - 4) // _u.CHAR_W
+        vis = inp[-max_cols:] if len(inp) > max_cols else inp
+        tft.text(ui.font, ui._tb(vis), PAD_X + 10, 291, ink, paper)
+        ui._hint_zones = [(ui.state, sx - 4, W, "rrc_send")]
+        return
+
+    nrooms = len(ui._rrc_rooms)
+    ck = ("\x03rrc_hub", nrooms)
+    if ui._cache[_u.FOOT_SLOT] == ck:
+        return
+    ui._cache[_u.FOOT_SLOT] = ck
+    tft.fill_rect(0, RRC_DOCK_Y, W, _u.SCREEN_H - RRC_DOCK_Y, paper)
+    # Left pill: # Rooms · N
+    _rrect_outline(tft, 12, 282, 152, 30, ink, 2)
+    a = "# Rooms"
+    if nrooms > 0:
+        b = " \xfa " + str(nrooms)
+        tw = len(a) * _u.CHAR_W + len(b) * SW
+        sx = 12 + (152 - tw) // 2
+        tft.text(ui.font, a, sx, 289, ink, paper)
+        _sd(ui, b, sx + len(a) * _u.CHAR_W, 291, ui.DIM_CYAN, paper)
+    else:
+        sx = 12 + (152 - len(a) * _u.CHAR_W) // 2
+        tft.text(ui.font, a, sx, 289, ink, paper)
+    # Right pill: Join
+    _rrect_outline(tft, 170, 282, 58, 30, ink, 2)
+    _sd(ui, "Join", 170 + (58 - 4 * SW) // 2, 291, ink, paper)
+    ui._hint_zones = [
+        (ui.state, 0, 166, "click"),
+        (ui.state, 166, W, "rrc_join_prompt"),
+    ]
+
+
+def _rrc_chat_items(ui):
+    """Build Concept 3 visual items from ui._rrc_lines:
+    (kind, mine, nick_hdr, lines_tuple, turn_gap)."""
+    items = []
+    prev_nick = None
+    my_name = ui.node_name or ""
+    for kind, nick, text in ui._rrc_lines:
+        clean = _u._ascii_keep_spacing(text) if hasattr(_u, "_ascii_keep_spacing") else _u._ascii(text)
+        if kind == "msg":
+            mine = bool(nick and (nick == my_name or nick == "me"))
+            w = ME_COLS if mine else PEER_COLS
+            wlines = []
+            for para in clean.split("\n"):
+                wlines.extend(ui._wrap_text(para, w))
+            show_nick = "" if (mine or nick == prev_nick) else (_u._ascii(nick or "?")[:18])
+            turn = (prev_nick is not None) and (nick != prev_nick)
+            for k in range(0, max(1, len(wlines)), 5):
+                chunk = tuple(wlines[k:k + 5]) or ("",)
+                items.append(("msg", mine, show_nick if k == 0 else "", chunk, turn if k == 0 else False))
+            prev_nick = nick
+        else:
+            lbl = ("* " + _u._ascii(nick) + " " + clean) if (kind == "action" and nick) else clean
+            wlines = ui._wrap_text(lbl, 34) or [""]
+            items.append(("evt", False, "", tuple(wlines[:3]), prev_nick is not None))
+            prev_nick = None
+    return items
+
+
+def _rrc_item_h(it):
+    kind, mine, nick_hdr, lines, _ = it
+    if kind == "evt":
+        return len(lines) * 14
+    n = max(1, len(lines))
+    if mine:
+        return 10 + 16 + (n - 1) * 18
+    return (13 if nick_hdr else 0) + 16 + (n - 1) * 18
+
+
+def draw_rrc_room(ui):
+    """Concept 3 RRC Room Chat: tappable [N users] pill header, quiet peer nicks
+    above open-paper text, right-aligned solid-ink own bubbles, floating composer."""
+    import rrc_ui as R
+    if ui._rrc_panel:
+        draw_rrc_panel(ui)
+        return
+
+    room = R._hashed(ui._rrc_room)
+    count = R._member_count(ui)
+    rrc_header(ui, "< " + room, count, pill_right=True)
+
+    tft = ui.tft
+    paper = ui.BG_DARK
+    ink = ui.NEON_CYAN
+    dim = ui.DIM_CYAN
+    W = _u.SCREEN_W
+    CW = _u.CHAR_W
+
+    items = _rrc_chat_items(ui)
+    total = len(items)
+    # Scroll is measured in items from the bottom
+    body_h = RRC_BODY_BOT - RRC_BODY_Y
+    # Compute max_scroll
+    h = 0
+    top_fit = 0
+    for k in range(total):
+        gap = (10 if items[k][4] else 5) if k else 0
+        ih = _rrc_item_h(items[k])
+        if h + gap + ih > body_h:
+            if top_fit == 0:
+                top_fit = 1
+            break
+        h += gap + ih
+        top_fit = k + 1
+    max_sc = max(0, total - top_fit)
+    if ui._rrc_scroll_chat > max_sc:
+        ui._rrc_scroll_chat = max_sc
+    end = max(0, total - ui._rrc_scroll_chat)
+
+    # Fit up from `end`
+    s = end
+    used = 0
+    while s > 0:
+        ih = _rrc_item_h(items[s - 1])
+        gap_below = (10 if items[s][4] else 5) if s < end else 0
+        if used + ih + gap_below > body_h:
+            if s == end:
+                s -= 1
+            break
+        used += ih + gap_below
+        s -= 1
+    vis = items[s:end]
+
+    ck_body = (ui._rrc_room, s, end, tuple(vis))
+    if getattr(ui, "_pro_rrc_body_ck", None) != ck_body:
+        ui._pro_rrc_body_ck = ck_body
+        tft.fill_rect(0, RRC_BODY_Y, W, body_h, paper)
+        y = RRC_BODY_Y + 4
+        for idx, it in enumerate(vis):
+            kind, mine, nick_hdr, lines, turn = it
+            if idx:
+                y += 10 if turn else 5
+            if kind == "evt":
+                for ln in lines:
+                    tx = (W - len(ln) * SW) // 2
+                    _sd(ui, ln, tx, y, dim, paper)
+                    y += 14
+            elif mine:
+                max_len = max((len(l) for l in lines), default=1)
+                bw = min(CHAT_RIGHT_X - 40, max_len * CW + 20)
+                bh = 10 + 16 + (len(lines) - 1) * 18
+                bx = CHAT_RIGHT_X - bw
+                _rrect_fill(tft, bx, y, bw, bh, ink, 2)
+                for li, ln in enumerate(lines):
+                    tft.text(ui.font, ui._tb(ln), bx + 10, y + 5 + li * 18, paper, ink)
+                y += bh
+            else:
+                if nick_hdr:
+                    _sd(ui, nick_hdr, PAD_X, y, dim, paper)
+                    y += 13
+                for li, ln in enumerate(lines):
+                    tft.text(ui.font, ui._tb(ln), PAD_X, y + li * 18, ui.BODY_FG, paper)
+                y += 16 + (len(lines) - 1) * 18
+        if total > len(vis) and len(vis) > 0:
+            sh = max(10, body_h * len(vis) // total)
+            sy = RRC_BODY_Y + (max_sc - ui._rrc_scroll_chat) * (body_h - sh) // max(1, max_sc)
+            tft.fill_rect(_u.SBAR_X, sy, _u.SBAR_W, sh, dim)
+
+    draw_rrc_composer(ui, room)
+
+
+def draw_rrc_composer(ui, room):
+    """Concept 3 floating rounded composer pill for RRC room chat.
+    Fast-paths incremental typing to redraw only the 16 px text interior."""
+    tft = ui.tft
+    paper = ui.BG_DARK
+    ink = ui.NEON_CYAN
+    W = _u.SCREEN_W
+    inp = ui._rrc_input
+    prev = ui._cache[_u.FOOT_SLOT]
+    ck = ("RC", room, inp)
+    if prev == ck:
+        return
+    ui._cache[_u.FOOT_SLOT] = ck
+    if (inp and isinstance(prev, tuple) and len(prev) == 3 and prev[0] == "RC"
+            and prev[1] == room and bool(prev[2])):
+        sx = RIGHT_X - 28
+        tx = PAD_X + 10
+        tw = sx - tx - 2
+        tft.fill_rect(tx, 291, tw, _u.CHAR_H, paper)
+        max_cols = (tw - 2) // _u.CHAR_W
+        vis = inp[-max_cols:] if len(inp) > max_cols else inp
+        tft.text(ui.font, ui._tb(vis), tx, 291, ink, paper)
+        return
+    tft.fill_rect(0, RRC_DOCK_Y, W, _u.SCREEN_H - RRC_DOCK_Y, paper)
+    _rrect_outline(tft, PAD_X, 284, RIGHT_X - PAD_X, 30, ink, 2)
+    if inp:
+        sx = RIGHT_X - 28
+        _rrect_fill(tft, sx, 286, 26, 26, ink, 2)
+        ui._bitmap(_UP_ARROW, sx + 8, 294, paper)
+        max_cols = (sx - (PAD_X + 10) - 4) // _u.CHAR_W
+        vis = inp[-max_cols:] if len(inp) > max_cols else inp
+        tft.text(ui.font, ui._tb(vis), PAD_X + 10, 291, ink, paper)
+        ui._hint_zones = [(ui.state, sx - 4, W, "rrc_send")]
+    else:
+        ph = ("Message " + room)[:30]
+        _sd(ui, ph, PAD_X + 10, 293, ui.DIM_CYAN, paper)
+        ui._hint_zones = []
+
+
+def rrc_panel_rects(ui):
+    """Compute (entries, rects, rh, max_vis, top) for the active Concept 3 RRC panel."""
+    import rrc_ui as R
     rooms = ui._rrc_panel_kind == "rooms"
     if rooms:
-        rows = R._room_rows(ui)
-        title = "#rooms"
-        count = "%d rooms" % (len(rows) - 1)
-        action = "join"
+        all_rows = R._room_rows(ui)
+        entries = [(i, all_rows[i]) for i in range(1, len(all_rows))]
+        rh = RRC_ROOM_ROW_H
     else:
-        rows = ui._rrc_roster
-        title = R._hashed(ui._rrc_room)
-        count = R._member_count(ui)
-        action = "mention"
-    key = (ui._rrc_panel_kind, title, count)
-    if R._pc(ui, "chrome", key):
-        ui._rrc_pc = {"chrome": key}       # the fill below wipes every other part
-        tft.fill_rect(X, Y, W, H, paper)
-        # The scrollback rows under the box are not redrawn while it is up;
-        # clear what shows of them beside it.
-        tft.fill_rect(0, Y, X, H, paper)
-        tft.fill_rect(X + W, Y, _u.SCREEN_W - X - W, H, paper)
-        for i in range(2):
-            tft.fill_rect(X + i, Y + i, W - 2 * i, 1, ink)
-            tft.fill_rect(X + i, Y + H - 1 - i, W - 2 * i, 1, ink)
-            tft.fill_rect(X + i, Y + i, 1, H - 2 * i, ink)
-            tft.fill_rect(X + W - 1 - i, Y + i, 1, H - 2 * i, ink)
-        tft.fill_rect(X + 2, Y + 2, W - 4, 18, band)
-        tft.text(ui.font, ui._tb(_u._ascii(title)[:14]), MARGIN, Y + 3, paper, band)
-        _sd(ui, count, X + W - 8 - len(count) * SW, Y + 5, paper, band)
-    msg = None
-    if rooms and len(rows) == 1:
-        msg = "hub lists no public rooms" if ui._rrc_list_seen else "asking hub..."
+        entries = [(i, ui._rrc_roster[i]) for i in range(len(ui._rrc_roster))]
+        rh = RRC_MEM_ROW_H
+    max_vis = (RRC_PANEL_BOT - RRC_PANEL_TOP) // rh
+    n = len(entries)
+    pos = 0
+    for k, (orig_i, _) in enumerate(entries):
+        if orig_i == ui._rrc_panel_idx:
+            pos = k
+            break
     top = ui._rrc_panel_scroll
-    rw = W - 4 - 6                           # row width: inside the frame, left of the scroll bar
-    for i in range(n_rows):
-        y = Y + 22 + i * ROW_H
-        idx = top + i
-        row = None
-        if idx < len(rows):
-            row = rows[idx]
-            on = idx == ui._rrc_panel_idx
-            pk = (row, on)
-        elif msg and i == 1:
-            pk = ("msg", msg)
+    if pos < top:
+        top = pos
+    elif pos >= top + max_vis:
+        top = pos - max_vis + 1
+    top = max(0, min(top, max(0, n - max_vis)))
+    vis = entries[top:top + max_vis]
+    rects = [(RRC_PANEL_TOP + i * rh, rh, orig_i) for i, (orig_i, _) in enumerate(vis)]
+    return entries, rects, rh, max_vis, top
+
+
+def draw_rrc_panel(ui):
+    """Concept 3 calm full-width Room Picker or Member Roster (zero modal box,
+    zero black bars, zero Excel gridlines)."""
+    import rrc_ui as R
+    tft = ui.tft
+    paper = ui.BG_DARK
+    ink = ui.NEON_CYAN
+    dim = ui.DIM_CYAN
+    W = _u.SCREEN_W
+    rooms = ui._rrc_panel_kind == "rooms"
+
+    if rooms and ui._rrc_rooms and ui._rrc_panel_idx == 0:
+        ui._rrc_panel_idx = 1
+
+    entries, rects, rh, max_vis, top = rrc_panel_rects(ui)
+    n = len(entries)
+    ui._rrc_panel_scroll = top
+
+    if rooms:
+        title = "< Rooms"
+        count = "%d public" % n
+    else:
+        title = "< Members"
+        count = "%d online" % n
+
+    rrc_header(ui, title, count)
+
+    msg = None
+    if rooms and n == 0:
+        msg = "No public rooms listed." if ui._rrc_list_seen else "Asking hub..."
+    elif not rooms and n == 0:
+        msg = "No members listed."
+
+    key = (ui._rrc_panel_kind, count, top, n, msg)
+    if R._pc(ui, "chrome", key):
+        ui._rrc_pc = {"chrome": key}
+        ui._pro_rrc_body_ck = None
+        tft.fill_rect(0, CHAT_HDR_Y + CHAT_HDR_H, W, _u.SCREEN_H - (CHAT_HDR_Y + CHAT_HDR_H), paper)
+
+    if msg:
+        if R._pc(ui, "empty", msg):
+            tft.text(ui.font, ui._tb(msg.center(_u.COLS)), 0, 140, dim, paper)
+    else:
+        vis = entries[top:top + max_vis]
+        for i, (orig_i, row) in enumerate(vis):
+            y = RRC_PANEL_TOP + i * rh
+            on = (orig_i == ui._rrc_panel_idx)
+            pk = (orig_i, row, on)
+            if not R._pc(ui, i, pk):
+                continue
+            tft.fill_rect(0, y, _u.SBAR_X, rh, paper)
+            if on:
+                _rrect_fill(tft, CARD_X, y + 2, CARD_W, rh - 4, ui.SEL_BG, 2)
+                fg, bg, sfg = paper, ui.SEL_BG, paper
+            else:
+                fg, bg, sfg = ink, paper, dim
+            if rooms:
+                tft.text(ui.font, ui._tb(_u._ascii(R._hashed(row[0]))[:26]), PAD_X, y + 5, fg, bg)
+                if row[1]:
+                    _sd(ui, _u._ascii(row[1])[:35], PAD_X, y + 24, sfg, bg)
+            else:
+                src, nick = row
+                h8 = src.hex()[:8]
+                rx = RIGHT_X - len(h8) * SW
+                _sd(ui, h8, rx, y + 11, sfg, bg)
+                max_n = max(4, (rx - 8 - PAD_X) // _u.CHAR_W)
+                nm = (_u._ascii(nick) if nick else "?")[:max_n]
+                tft.text(ui.font, ui._tb(nm), PAD_X, y + 9, fg, bg)
+
+        if R._pc(ui, "sb", (n, top, max_vis)):
+            track = RRC_PANEL_BOT - RRC_PANEL_TOP
+            tft.fill_rect(_u.SBAR_X, RRC_PANEL_TOP, W - _u.SBAR_X, track, paper)
+            if n > max_vis:
+                sh = max(12, track * max_vis // n)
+                sy = RRC_PANEL_TOP + top * (track - sh) // max(1, n - max_vis)
+                tft.fill_rect(_u.SBAR_X, sy, _u.SBAR_W, sh, dim)
+
+    ui._rrc_panel_rects = rects
+
+    # Floating bottom dock for panel
+    if R._pc(ui, "foot", rooms):
+        tft.fill_rect(0, RRC_DOCK_Y, W, _u.SCREEN_H - RRC_DOCK_Y, paper)
+        if rooms:
+            _rrect_outline(tft, 12, 282, 162, 30, ink, 2)
+            j = "+ Join room"
+            tft.text(ui.font, j, 12 + (162 - len(j) * _u.CHAR_W) // 2, 289, ink, paper)
+            _rrect_outline(tft, 180, 282, 48, 30, ink, 2)
+            _sd(ui, "Back", 180 + (48 - 4 * SW) // 2, 291, ink, paper)
+            ui._hint_zones = [
+                (ui.state, 0, 176, "rrc_join_prompt"),
+                (ui.state, 176, W, b'\x08'),
+            ]
         else:
-            pk = None
-        if not R._pc(ui, i, pk):
-            continue
-        if pk is None or pk[0] == "msg":
-            tft.fill_rect(X + 2, y, rw, ROW_H, paper)
-            if pk is not None:
-                tft.text(ui.font, ui._tb(msg[:25]), MARGIN, y + 8, ui.DIM_CYAN, paper)
-            continue
-        bg = band if on else paper
-        fg = paper if on else ink
-        dim = paper if on else ui.DIM_CYAN
-        tft.fill_rect(X + 2, y, rw, ROW_H - 1, bg)
-        tft.fill_rect(X + 2, y + ROW_H - 1, rw, 1, ui.DIM_CYAN)
-        if rooms and row is None:
-            tft.text(ui.font, R.JOIN_ROW[:25], MARGIN, y + 8, fg, bg)
-        elif rooms:
-            tft.text(ui.font, ui._tb(_u._ascii(R._hashed(row[0]))[:25]), MARGIN, y + 1, fg, bg)
-            if row[1]:
-                _sd(ui, _u._ascii(row[1])[:33], MARGIN, y + 18, dim, bg)
-        else:
-            src, nick = row
-            tft.text(ui.font, ui._tb((_u._ascii(nick) if nick else "?")[:25]), MARGIN, y + 1, fg, bg)
-            _sd(ui, src.hex()[:16], MARGIN, y + 18, dim, bg)
-    if R._pc(ui, "sb", (len(rows), top)):
-        ty = Y + 22
-        th = n_rows * ROW_H
-        tft.fill_rect(X + W - 7, ty, 3, th, paper)
-        if len(rows) > n_rows:
-            tft.fill_rect(X + W - 7, ty + th * top // len(rows), 3, max(6, th * n_rows // len(rows)), ink)
-    if R._pc(ui, "foot", action):
-        fy = Y + H - 24
-        tft.fill_rect(X + 2, fy, W - 4, 22, band)
-        tft.text(ui.font, "(BKSP)close", MARGIN, fy + 3, paper, band)
-        s = "(ENT)" + action
-        tft.text(ui.font, s, X + W - 8 - len(s) * _u.CHAR_W, fy + 3, paper, band)
+            _rrect_outline(tft, PAD_X, 284, 72, 28, ink, 2)
+            _sd(ui, "< Back", PAD_X + (72 - 6 * SW) // 2, 292, ink, paper)
+            hint = "tap to @mention"
+            _sd(ui, hint, RIGHT_X - len(hint) * SW, 292, dim, paper)
+            ui._hint_zones = [(ui.state, 0, 92, b'\x08')]
 
 
 # --- sleep screen ----------------------------------------------------------------
@@ -1221,17 +2268,18 @@ def sleep_tick(ui):
         ui._sleep_shown = None
 
 
-# --- the other lists: Lookup results, WiFi scan, shell menu ---------------------------
-# Same two-line row as the node list and Setup: a finger-sized 32 px, the main
-# line in the main font, a small line under it, the selected row inverted.
+# --- the other lists: Concept 3 Lookup (heard/new nodes) & WiFi scan ------------------
 
-FIND_ROWS = 7          # between Lookup's title row (y 42) and its count row (y 282)
-FIND_Y = 58
+FIND_ROWS = 5
+FIND_Y = 50
+FIND_ROW_H = 44
+FIND_BOT = FIND_Y + FIND_ROWS * FIND_ROW_H
+_FIND_HDR = ("< New chat", "< New node", "< New shell", "< New hub")
 MENU_ROWS = 8
 
 
 def _row2(ui, slot, y, top, sub, on):
-    """One two-line list row, cached in ui._cache[slot]. top None = an empty slot."""
+    """Concept 3 zero-border two-line list row (WiFi scan), cached in ui._cache[slot]."""
     if top is None:
         if ui._cache[slot] != "\x04-":
             ui._cache[slot] = "\x04-"
@@ -1243,24 +2291,29 @@ def _row2(ui, slot, y, top, sub, on):
     ui._cache[slot] = ck
     tft = ui.tft
     paper = ui.BG_DARK
-    bg = ui.SEL_BG if on else paper
-    tft.fill_rect(0, y, _u.SBAR_X, ROW_H - 1, bg)
-    tft.fill_rect(0, y + ROW_H - 1, _u.SBAR_X, 1, ui.DIM_CYAN)
-    tft.text(ui.font, ui._tb(top[:27]), MARGIN, y + 1, paper if on else ui.NEON_CYAN, bg)
+    tft.fill_rect(0, y, _u.SBAR_X, ROW_H, paper)
+    if on:
+        _rrect_fill(tft, CARD_X, y + 1, CARD_W, ROW_H - 2, ui.SEL_BG, 2)
+        fg, bg, sfg = paper, ui.SEL_BG, paper
+    else:
+        fg, bg, sfg = ui.NEON_CYAN, paper, ui.DIM_CYAN
+    tft.text(ui.font, ui._tb(top[:26]), PAD_X, y + 2, fg, bg)
     if sub:
-        _sd(ui, sub[:36], MARGIN, y + 18, paper if on else ui.DIM_CYAN, bg)
+        _sd(ui, sub[:34], PAD_X, y + 18, sfg, bg)
 
 
-def _lane(ui, key, y0, rows, total, top):
-    """Scroll lane beside a two-line list; `key` is its cache slot."""
-    ck = (y0, total, top)
+def _lane(ui, key, y0, rows, total, top, row_h=ROW_H):
+    """Quiet floating 2 px scroll thumb beside a list; `key` is its cache slot."""
+    ck = (y0, total, top, row_h)
     if ui._cache[key] == ck:
         return
     ui._cache[key] = ck
-    track = rows * ROW_H
+    track = rows * row_h
     ui.tft.fill_rect(_u.SBAR_X, y0, _u.SCREEN_W - _u.SBAR_X, track, ui.BG_DARK)
     if total > rows:
-        ui.tft.fill_rect(_u.SBAR_X, y0 + top * track // total, _u.SBAR_W, max(6, track * rows // total), ui.DIM_CYAN)
+        sh = max(12, track * rows // total)
+        sy = y0 + top * (track - sh) // max(1, total - rows)
+        ui.tft.fill_rect(_u.SBAR_X, sy, _u.SBAR_W, sh, ui.DIM_CYAN)
 
 
 def _drop_thin_rows(ui, first, last):
@@ -1272,31 +2325,151 @@ def _drop_thin_rows(ui, first, last):
 
 
 def draw_find_rows(ui, res):
-    """Lookup results: the name over its hash and when it was last heard."""
+    """Concept 3 calm 44 px heard-node cards: name + right age, hash8 below,
+    zero Excel rules, floating rounded selection card."""
+    tft = ui.tft
+    paper = ui.BG_DARK
+    ink = ui.NEON_CYAN
+    dim = ui.DIM_CYAN
     top = ui._find_scroll
     for i in range(FIND_ROWS):
         idx = top + i
-        y = FIND_Y + i * ROW_H
+        y = FIND_Y + i * FIND_ROW_H
+        slot = 3 + i
         if idx >= len(res):
-            _row2(ui, 3 + i, y, None, "", False)
+            if ui._cache[slot] != "\x05-":
+                ui._cache[slot] = "\x05-"
+                tft.fill_rect(0, y, _u.SBAR_X, FIND_ROW_H, paper)
             continue
         dest, name, ts = res[idx]
-        _row2(ui, 3 + i, y, _u._ascii(name or "?"), dest.hex()[:8] + "  " + _u._age(ts), idx == ui._find_sel)
-    # The lane's key lives in the first slot the message rows use beyond
-    # these seven: a message state overwrites it (and paints over the lane),
-    # so coming back redraws the thumb.
+        nm = _u._ascii(name or "?")
+        h8 = dest.hex()[:8]
+        age = _u._age(ts) if ts else ""
+        on = (idx == ui._find_sel)
+        ck = ("FR", y, on, nm, h8, age)
+        if ui._cache[slot] == ck:
+            continue
+        ui._cache[slot] = ck
+        tft.fill_rect(0, y, _u.SBAR_X, FIND_ROW_H, paper)
+        if on:
+            _rrect_fill(tft, CARD_X, y + 2, CARD_W, FIND_ROW_H - 4, ui.SEL_BG, 2)
+            fg, bg, sfg = paper, ui.SEL_BG, paper
+        else:
+            fg, bg, sfg = ink, paper, dim
+        if age:
+            ax = RIGHT_X - len(age) * SW
+            _sd(ui, age, ax, y + 7, sfg, bg)
+            max_n = max(4, (ax - 8 - PAD_X) // _u.CHAR_W)
+        else:
+            max_n = (RIGHT_X - PAD_X) // _u.CHAR_W
+        tft.text(ui.font, ui._tb(nm[:max_n]), PAD_X, y + 5, fg, bg)
+        _sd(ui, h8, PAD_X, y + 24, sfg, bg)
     _drop_thin_rows(ui, 3 + FIND_ROWS + 1, _u.BODY_ROWS - 1)
-    _lane(ui, 3 + FIND_ROWS, FIND_Y, FIND_ROWS, len(res), top)
+    _lane(ui, 3 + FIND_ROWS, FIND_Y, FIND_ROWS, len(res), top, FIND_ROW_H)
+
+
+def draw_find(ui):
+    """Concept 3 Lookup / New Node screen: '< New chat' + 'N heard' inset-hairline
+    header, airy 44 px zero-border heard-node cards, floating search pill dock."""
+    tft = ui.tft
+    paper = ui.BG_DARK
+    ink = ui.NEON_CYAN
+    dim = ui.DIM_CYAN
+    W = _u.SCREEN_W
+    q = ui._find_q
+    ql = q.lower()
+    res = ui._find_res
+    n_snap = len(ui._find_snap)
+
+    if ui._find_listen == "on":
+        right = "listening"
+    elif q:
+        right = "%d/%d heard" % (len(res), n_snap)
+    else:
+        right = "%d heard" % n_snap
+    rrc_header(ui, _FIND_HDR[ui.node_tab], right)
+
+    lines = None
+    if ui._find_listen == "on":
+        res = ()
+        lines = ui._FIND_LISTEN + ("", "digits heard: %d" % ui._listen_digits)
+    elif ui._find_listen == "failed":
+        res = ()
+        lines = ui._FIND_NOTHING
+    elif not res:
+        lines = (ui._FIND_NOT_HEARD if len(ql) == 32 and all(c in _u._HEX for c in ql)
+                 else ui._FIND_NO_MATCH if q or ui._find_snap else ui._FIND_EMPTY)
+
+    mode = "res" if res else ("msg", lines)
+    if getattr(ui, "_pro_find_mode", None) != mode or ui._cache[2] == '':
+        ui._pro_find_mode = mode
+        ui._cache[2] = "FM"
+        tft.fill_rect(0, CHAT_HDR_Y + CHAT_HDR_H, W, DOCK_Y - (CHAT_HDR_Y + CHAT_HDR_H), paper)
+        for slot in range(3, 3 + FIND_ROWS + 2):
+            ui._cache[slot] = ''
+
+    if res:
+        draw_find_rows(ui, res)
+    else:
+        # Centered calm status message on open paper
+        msg = []
+        for ln in lines:
+            if not ln:
+                msg.append("")
+                continue
+            msg.extend(ui._wrap_text(ln, 26))
+        total_h = len(msg) * 18
+        y0 = FIND_Y + max(0, (DOCK_Y - FIND_Y - total_h) // 2)
+        for i, ln in enumerate(msg):
+            if ln:
+                if i == 0:
+                    tft.text(ui.font, ui._tb(ln), (W - len(ln) * _u.CHAR_W) // 2, y0 + i * 18, ink, paper)
+                else:
+                    _sd(ui, ln, (W - len(ln) * SW) // 2, y0 + i * 18 + 2, dim, paper)
+
+    # Floating bottom search pill dock (y=280..319)
+    can_pick = bool(res) or (len(ql) == 32 and all(c in _u._HEX for c in ql))
+    has_mic = (ui.on_listen_start is not None) and (not q) and (ui._find_listen != "on")
+    fck = ("FD", q, ui._find_listen, has_mic, can_pick)
+    if ui._cache[_u.FOOT_SLOT] != fck:
+        ui._cache[_u.FOOT_SLOT] = fck
+        tft.fill_rect(0, DOCK_Y, W, _u.SCREEN_H - DOCK_Y, paper)
+        ui._hint_zones = []
+        py, ph = 284, 30
+        if has_mic:
+            _rrect_outline(tft, 12, py, 30, ph, ink, 2)
+            ui._bitmap(_u._MIC, 12 + (30 - _u._MIC[0]) // 2, py + (ph - _u._MIC[1]) // 2, ink)
+            ui._hint_zones.append((ui.state, 0, 45, "find_listen"))
+            ix, iw = 48, 180
+        else:
+            ix, iw = 12, 216
+        _rrect_outline(tft, ix, py, iw, ph, ink, 2)
+        if ui._find_listen == "on":
+            s = "Tap here to stop"
+            _sd(ui, s, ix + (iw - len(s) * SW) // 2, py + 9, dim, paper)
+            ui._hint_zones.append((ui.state, 0, W, "find_listen_stop"))
+        elif q:
+            if can_pick:
+                sx = ix + iw - 28
+                _rrect_fill(tft, sx, py + 2, 26, ph - 4, ink, 2)
+                ui._bitmap(_UP_ARROW, sx + 8, py + 10, paper)
+                ui._hint_zones.append((ui.state, sx - 4, W, "find_pick"))
+                max_cols = (sx - (ix + 10) - 4) // _u.CHAR_W
+            else:
+                max_cols = (iw - 16) // _u.CHAR_W
+            vis = q[-max_cols:] if len(q) > max_cols else q
+            tft.text(ui.font, ui._tb(vis), ix + 10, py + 7, ink, paper)
+        else:
+            ph_txt = "Search name or hash"
+            _sd(ui, ph_txt, ix + 10, py + 9, dim, paper)
 
 
 def find_count_row(ui, n, keys, y):
-    """Lookup's "N heard" count and its key hints. ui.py draws them with its
-    small font, which on this board is the main one: with a microphone the
-    hints are 25 characters and ran over the count ("2490=listen")."""
+    """Lookup's "N heard" count and its key hints (kept for tests/compat)."""
     kx = _u.SBAR_X - 3 - len(keys) * SW
-    room = (kx - 4) // SW - 1               # characters left of the hints, one blank between
+    room = (kx - 4) // SW - 1
     if len(n) > room:
-        n = n.replace(" heard", "")         # the word goes before a digit does
+        n = n.replace(" heard", "")
     _sd(ui, n[:max(0, room)], 4, y + 2, ui.DIM_CYAN, ui.BG_DARK)
     _sd(ui, keys, kx, y + 2, ui.DIM_CYAN, ui.BG_DARK)
 
@@ -1324,6 +2497,115 @@ def draw_wifi_rows(ui):
     _lane(ui, 2 + MENU_ROWS, LIST_Y, MENU_ROWS, len(nets), top)
 
 
+SHELL_BODY_Y = 48
+SHELL_DOCK_Y = 280
+CTRL_MENU_Y = 52
+CTRL_ROW_H = 30
+CTRL_MENU_ROWS = 7
+
+
+def _shell_host_label(ui):
+    k = getattr(ui, "_shell_dest", None)
+    if k and k in ui.shell_nodes:
+        nm = _u._ascii(ui.shell_nodes[k].get("name") or "")
+        if nm:
+            return nm[:16]
+    if k:
+        return k.hex()[:8]
+    return "Shell"
+
+
+def _shell_font_tag(ui):
+    sf = ui._shell_font
+    if sf:
+        return "%dx%d" % (sf.w, sf.h)
+    return "8x16"
+
+
+def shell_body_rows(ui):
+    """How many terminal rows fit between the Concept 3 header and thumb dock."""
+    sf = ui._shell_font
+    rh = sf.h if sf else _u.CHAR_H
+    avail = (SHELL_DOCK_Y - SHELL_BODY_Y) // rh
+    return min(sf.rows, avail) if sf else avail
+
+
+def draw_shell_chrome(ui):
+    """Concept 3 terminal header: '< host' + right grid size + inset hairline."""
+    sf = ui._shell_font
+    cols = sf.cols if sf else _u.COLS
+    rows = shell_body_rows(ui)
+    rrc_header(ui, "< " + _shell_host_label(ui), "%dx%d" % (cols, rows))
+    if getattr(ui, "_shell_band_cleared", None) != rows:
+        ui._shell_band_cleared = rows
+        ui.tft.fill_rect(0, CHAT_HDR_Y + CHAT_HDR_H, _u.SCREEN_W, SHELL_BODY_Y - (CHAT_HDR_Y + CHAT_HDR_H), ui.BG_DARK)
+        rh = sf.h if sf else _u.CHAR_H
+        bot = SHELL_BODY_Y + rows * rh
+        if bot < SHELL_DOCK_Y:
+            ui.tft.fill_rect(0, bot, _u.SCREEN_W, SHELL_DOCK_Y - bot, ui.BG_DARK)
+
+
+def draw_shell_dock(ui):
+    """Concept 3 floating thumb dock on the live terminal: [Keys] [6x12] [Quit],
+    or a clean rounded input pill while typing in line mode / transient status."""
+    tft = ui.tft
+    paper = ui.BG_DARK
+    ink = ui.NEON_CYAN
+    W = _u.SCREEN_W
+
+    if ui._shell_status:
+        foot = ui._shell_status[:26]
+        fkey = ("SS", foot)
+        if ui._cache[_u.FOOT_SLOT] != fkey:
+            ui._cache[_u.FOOT_SLOT] = fkey
+            ui._hint_zones = []
+            tft.fill_rect(0, SHELL_DOCK_Y, W, _u.SCREEN_H - SHELL_DOCK_Y, paper)
+            _rrect_outline(tft, PAD_X, 284, RIGHT_X - PAD_X, 28, ink, 2)
+            _sd(ui, foot, PAD_X + (RIGHT_X - PAD_X - len(foot) * SW) // 2, 292, ink, paper)
+        return
+
+    if ui._shell_line_mode and ui._shell_input:
+        ui._cache[_u.FOOT_SLOT] = ''
+        tft.fill_rect(0, SHELL_DOCK_Y, W, _u.SCREEN_H - SHELL_DOCK_Y, paper)
+        _rrect_outline(tft, PAD_X, 284, RIGHT_X - PAD_X, 28, ink, 2)
+        sx = RIGHT_X - 26
+        _rrect_fill(tft, sx, 286, 24, 24, ink, 2)
+        ui._bitmap(_UP_ARROW, sx + 7, 293, paper)
+        inp = ui._safe_decode(ui._shell_input)
+        max_cols = (sx - (PAD_X + 10) - 4) // _u.CHAR_W
+        vis = inp[-max_cols:] if len(inp) > max_cols else inp
+        tft.text(ui.font, ui._tb(vis), PAD_X + 10, 290, ink, paper)
+        ui._hint_zones = [(ui.state, sx - 4, W, "shell_send")]
+        return
+
+    ftag = _shell_font_tag(ui)
+    armed = getattr(ui, "_shell_quit_armed", False)
+    fkey = ("SD", ftag, armed, ui._shell_view)
+    if ui._cache[_u.FOOT_SLOT] == fkey:
+        return
+    ui._cache[_u.FOOT_SLOT] = fkey
+    tft.fill_rect(0, SHELL_DOCK_Y, W, _u.SCREEN_H - SHELL_DOCK_Y, paper)
+    # [ Keys ]
+    _rrect_outline(tft, 12, 284, 76, 28, ink, 2)
+    _sd(ui, "Keys", 12 + (76 - 4 * SW) // 2, 292, ink, paper)
+    # [ 6x12 ] (font cycle)
+    _rrect_outline(tft, 94, 284, 64, 28, ink, 2)
+    _sd(ui, ftag, 94 + (64 - len(ftag) * SW) // 2, 292, ink, paper)
+    # [ Quit ] (turns solid ink "Quit?" on first tap)
+    qlbl = "Quit?" if armed else "Quit"
+    if armed:
+        _rrect_fill(tft, 164, 284, 64, 28, ui.SEL_BG, 2)
+        _sd(ui, qlbl, 164 + (64 - len(qlbl) * SW) // 2, 292, paper, ui.SEL_BG)
+    else:
+        _rrect_outline(tft, 164, 284, 64, 28, ink, 2)
+        _sd(ui, qlbl, 164 + (64 - len(qlbl) * SW) // 2, 292, ink, paper)
+    ui._hint_zones = [
+        (ui.state, 0, 91, "click"),
+        (ui.state, 91, 161, "shell_font"),
+        (ui.state, 161, W, "shell_quit"),
+    ]
+
+
 def shell_menu_top(ui):
     """First visible item of the shell menu. It moves only when the cursor
     leaves the window, and then by as little as brings it back: a tap sets
@@ -1334,9 +2616,9 @@ def shell_menu_top(ui):
     sel = ui._shell_menu_idx
     if sel < top:
         top = sel
-    elif sel >= top + MENU_ROWS:
-        top = sel - MENU_ROWS + 1
-    top = max(0, min(top, n - MENU_ROWS))
+    elif sel >= top + CTRL_MENU_ROWS:
+        top = sel - CTRL_MENU_ROWS + 1
+    top = max(0, min(top, max(0, n - CTRL_MENU_ROWS)))
     ui._menu_top = top
     return top
 
@@ -1350,17 +2632,15 @@ def menu_armed(ui, idx):
 
 
 def shell_menu_gone(ui):
-    """The terminal is being drawn. If the menu was up, clear what its band
-    and its last row left outside the terminal's rows."""
+    """The terminal is being drawn. If the menu was up, clear the menu area
+    and force the terminal chrome + rows to repaint cleanly."""
     if not getattr(ui, "_menu_up", False):
         return
     ui._menu_up = False
     ui._menu_armed = None
-    sf = ui._shell_font
-    bottom = _u.BODY_Y + (sf.rows * sf.h if sf else _u.BODY_ROWS * _u.CHAR_H)
-    ui.tft.fill_rect(0, TAB_Y, _u.SCREEN_W, _u.BODY_Y - TAB_Y, ui.BG_DARK)
-    if bottom < TOOL_Y:
-        ui.tft.fill_rect(0, bottom, _u.SCREEN_W, TOOL_Y - bottom, ui.BG_DARK)
+    ui._shell_band_cleared = None
+    ui._pro_menu_geom = None
+    ui.tft.fill_rect(0, CHAT_HDR_Y, _u.SCREEN_W, _u.SCREEN_H - CHAT_HDR_Y, ui.BG_DARK)
 
 
 def _shell_item(ui, i):
@@ -1368,11 +2648,11 @@ def _shell_item(ui, i):
     label, kind, _ = _u._SHELL_CTRL_ITEMS[i]
     if kind == "font":
         sf = ui._shell_font
-        return "Font", "%dx%d" % (sf.cols if sf else _u.COLS, sf.rows if sf else _u.BODY_ROWS)
+        return "Font", "%dx%d" % (sf.cols if sf else _u.COLS, shell_body_rows(ui))
     if kind == "mode":
         return label, "line" if ui._shell_line_mode else "char"
     if kind == "quit":
-        return label, "tap again to quit" if menu_armed(ui, i) else "leave this session"
+        return label, "tap again to quit" if menu_armed(ui, i) else "leave session"
     p = label.find("  ")
     if p < 0:
         return label, ""
@@ -1380,18 +2660,67 @@ def _shell_item(ui, i):
 
 
 def draw_shell_menu(ui):
+    """Concept 3 zero-border Control Menu: airy 30 px 1-line rows, floating
+    rounded selection card, quiet scroll thumb, floating < Back pill."""
     ui._menu_up = True
+    ui._shell_quit_armed = False
     rrc_header(ui, "< Control keys", "")
+    tft = ui.tft
+    paper = ui.BG_DARK
+    ink = ui.NEON_CYAN
+    dim = ui.DIM_CYAN
     top = shell_menu_top(ui)
     n = len(_u._SHELL_CTRL_ITEMS)
-    for i in range(MENU_ROWS):
+
+    geom = (top, n)
+    if getattr(ui, "_pro_menu_geom", None) != geom:
+        ui._pro_menu_geom = geom
+        tft.fill_rect(0, CHAT_HDR_Y + CHAT_HDR_H, _u.SCREEN_W, SHELL_DOCK_Y - (CHAT_HDR_Y + CHAT_HDR_H), paper)
+        for slot in range(2, 2 + CTRL_MENU_ROWS + 2):
+            ui._cache[slot] = ''
+
+    rects = []
+    for i in range(CTRL_MENU_ROWS):
         idx = top + i
+        y = CTRL_MENU_Y + i * CTRL_ROW_H
         if idx >= n:
-            _row2(ui, 2 + i, LIST_Y + i * ROW_H, None, "", False)
+            ui._cache[2 + i] = '-'
             continue
+        rects.append((y, CTRL_ROW_H, idx))
         name, what = _shell_item(ui, idx)
-        _row2(ui, 2 + i, LIST_Y + i * ROW_H, name, what, idx == ui._shell_menu_idx)
-    _lane(ui, 2 + MENU_ROWS, LIST_Y, MENU_ROWS, n, top)
-    if ui._cache[_u.FOOT_SLOT] != "\x02menuP":
-        ui._cache[_u.FOOT_SLOT] = "\x02menuP"
-        ui._draw_hints((("ENT", "send"), ("BKSP", "close")))
+        on = (idx == ui._shell_menu_idx)
+        ck = ("CM", y, on, name, what)
+        if ui._cache[2 + i] == ck:
+            continue
+        ui._cache[2 + i] = ck
+        tft.fill_rect(0, y, _u.SBAR_X, CTRL_ROW_H, paper)
+        if on:
+            _rrect_fill(tft, CARD_X, y + 1, CARD_W, CTRL_ROW_H - 2, ui.SEL_BG, 2)
+            fg, bg, sfg = paper, ui.SEL_BG, paper
+        else:
+            fg, bg, sfg = ink, paper, dim
+        tft.text(ui.font, ui._tb(name[:18]), PAD_X, y + 7, fg, bg)
+        if what:
+            wtxt = what[:18]
+            _sd(ui, wtxt, RIGHT_X - len(wtxt) * SW, y + 9, sfg, bg)
+
+    ui._menu_row_rects = rects
+
+    # Quiet floating 2 px scroll thumb
+    sb_ck = ("CMSB", n, top)
+    if ui._cache[2 + CTRL_MENU_ROWS] != sb_ck:
+        ui._cache[2 + CTRL_MENU_ROWS] = sb_ck
+        track = CTRL_MENU_ROWS * CTRL_ROW_H
+        tft.fill_rect(_u.SBAR_X, CTRL_MENU_Y, _u.SCREEN_W - _u.SBAR_X, track, paper)
+        if n > CTRL_MENU_ROWS:
+            sh = max(12, track * CTRL_MENU_ROWS // n)
+            sy = CTRL_MENU_Y + top * (track - sh) // max(1, n - CTRL_MENU_ROWS)
+            tft.fill_rect(_u.SBAR_X, sy, _u.SBAR_W, sh, dim)
+
+    # Bottom floating < Back pill
+    if ui._cache[_u.FOOT_SLOT] != "\x02menuP3":
+        ui._cache[_u.FOOT_SLOT] = "\x02menuP3"
+        tft.fill_rect(0, SHELL_DOCK_Y, _u.SCREEN_W, _u.SCREEN_H - SHELL_DOCK_Y, paper)
+        _rrect_outline(tft, PAD_X, 284, 72, 28, ink, 2)
+        _sd(ui, "< Back", PAD_X + (72 - 6 * SW) // 2, 292, ink, paper)
+        ui._hint_zones = [(ui.state, 0, 92, b'\x08')]

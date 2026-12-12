@@ -67,9 +67,15 @@ def _list_state(ui):
                 lambda: getattr(ui, ia), lambda v: setattr(ui, ia, v),
                 p.LIST_ROWS, len(keys))
     if _pro_setup(ui):
-        return (lambda: ui._settings_scroll, lambda v: setattr(ui, "_settings_scroll", v),
-                lambda: p.setup_row(ui), lambda v: setattr(ui, "_settings_idx", p.SETUP_IDX[v]),
-                p.SETUP_ROWS, len(p.SETUP_IDX))
+        idxs = p.setup_idx(ui)
+        cat = p.setup_cat(ui)
+        c0, c1 = p.setup_cat_bounds(ui)[cat]
+        vis = 7 if cat == 1 else (c1 - c0)
+        return (lambda: getattr(ui, "_setup_cat_scroll", 0),
+                lambda v: setattr(ui, "_setup_cat_scroll", v),
+                lambda: p.setup_row(ui) - c0,
+                lambda v: setattr(ui, "_settings_idx", idxs[c0 + v]),
+                vis, c1 - c0)
     if _pro_wifi(ui):
         return (lambda: ui._settings_scroll, lambda v: setattr(ui, "_settings_scroll", v),
                 lambda: ui._settings_idx, lambda v: setattr(ui, "_settings_idx", v),
@@ -77,12 +83,18 @@ def _list_state(ui):
     if _pro_menu(ui):
         return (lambda: getattr(ui, "_menu_top", 0), lambda v: setattr(ui, "_menu_top", v),
                 lambda: ui._shell_menu_idx, lambda v: setattr(ui, "_shell_menu_idx", v),
-                p.MENU_ROWS, len(_u._SHELL_CTRL_ITEMS))
+                p.CTRL_MENU_ROWS, len(_u._SHELL_CTRL_ITEMS))
     if _pro_panel(ui):
-        import rrc_ui
+        rooms = ui._rrc_panel_kind == "rooms"
+        if rooms:
+            vis = (p.RRC_PANEL_BOT - p.RRC_PANEL_TOP) // p.RRC_ROOM_ROW_H
+            return (lambda: ui._rrc_panel_scroll, lambda v: setattr(ui, "_rrc_panel_scroll", v),
+                    lambda: max(0, ui._rrc_panel_idx - 1), lambda v: setattr(ui, "_rrc_panel_idx", v + 1),
+                    vis, len(ui._rrc_rooms))
+        vis = (p.RRC_PANEL_BOT - p.RRC_PANEL_TOP) // p.RRC_MEM_ROW_H
         return (lambda: ui._rrc_panel_scroll, lambda v: setattr(ui, "_rrc_panel_scroll", v),
                 lambda: ui._rrc_panel_idx, lambda v: setattr(ui, "_rrc_panel_idx", v),
-                rrc_ui.PANEL_ROWS, rrc_ui._panel_len(ui))
+                vis, len(ui._rrc_roster))
     return None
 
 
@@ -112,7 +124,7 @@ def _tap_pro_rows(ui, y):
     """One tap acts on these three lists, as everywhere on the Pro."""
     p = _u._pro
     if _pro_find(ui):
-        i = (y - p.FIND_Y) // p.ROW_H
+        i = (y - p.FIND_Y) // p.FIND_ROW_H
         idx = ui._find_scroll + i
         if i < 0 or i >= p.FIND_ROWS or idx >= len(ui._find_res):
             return False
@@ -120,10 +132,10 @@ def _tap_pro_rows(ui, y):
         ui.dirty = True
         ui._find_pick()                    # Enter's action, now: a queued click could find the
         return True                        # selection reset by a key handled in the same pass
-    i = (y - p.LIST_Y) // p.ROW_H
-    if i < 0 or i >= p.MENU_ROWS:
-        return False
     if _pro_wifi(ui):
+        i = (y - p.LIST_Y) // p.ROW_H
+        if i < 0 or i >= p.MENU_ROWS:
+            return False
         idx = ui._settings_scroll + i
         if idx >= len(ui._wifi_networks):
             return False
@@ -131,6 +143,9 @@ def _tap_pro_rows(ui, y):
         ui.dirty = True
         ui.nav_event("click")              # on to the password page
         return True
+    i = (y - p.CTRL_MENU_Y) // p.CTRL_ROW_H
+    if i < 0 or i >= p.CTRL_MENU_ROWS:
+        return False
     idx = p.shell_menu_top(ui) + i         # the shell menu
     if idx >= len(_u._SHELL_CTRL_ITEMS):
         return False
@@ -148,17 +163,31 @@ def _tap_pro_rows(ui, y):
 
 
 def _pro_setup(ui):
-    """The Pro's own Setup main page is up (ui_pro.py): 32 px rows, one tap acts."""
+    """The Pro's own Setup main page is up (ui_pro.py): Concept 3 categories."""
     return (_u._pro is not None and ui.state == _u.STATE_SETTINGS
             and ui._settings_page == _u._SET_MAIN)
 
 
-def _tap_pro_setup(ui, y):
+def _tap_pro_setup(ui, x, y):
     p = _u._pro
-    i = (y - p.LIST_Y) // p.ROW_H
-    if i < 0 or i >= p.SETUP_ROWS:
+    if y >= p.SETUP_BODY_BOT:
+        return _tap_footer(ui, x)
+    if p.SETUP_CAT_Y - 2 <= y < p.SETUP_BODY_Y:
+        cat = 0 if x < 81 else (1 if x < 161 else 2)
+        return p.setup_select_cat(ui, cat)
+    idx = None
+    if p.setup_cat(ui) == 2 and ui.my_lxma_uri and 224 <= y < 254:
+        idx = 12                           # "Tap Addr to show QR" pill -> open Addr QR
+    else:
+        rects = getattr(ui, "_setup_row_rects", None)
+        if not rects:
+            _, rects, _, _, _, _, _, _, _ = p.setup_row_rects(ui)
+        for ry, rh, sidx in rects:
+            if ry <= y < ry + rh:
+                idx = sidx
+                break
+    if idx is None:
         return False
-    idx = p.SETUP_IDX[min(ui._settings_scroll + i, len(p.SETUP_IDX) - 1)]
     armed = getattr(ui, "_setup_armed", -1)
     ui._setup_armed = -1
     ui._settings_idx = idx
@@ -235,16 +264,16 @@ def layout_key(ui):
         return (st, ui.selected_peer, ui.chat_scroll, ui.chat_cursor, len(ui.cmd_buf) > 0,
                 len(hist), hist[-1][6] if hist else 0, len(ui._build_chat_lines()))
     if st == _u.STATE_BROWSER:
-        return (st, ui.browser_path, ui.browser_scroll, ui.browser_cursor)
+        return (st, ui.browser_path, ui.browser_scroll, ui.browser_cursor, g(ui, "_browser_link_sub", 0))
     if st == _u.STATE_SETTINGS:
         te = g(ui, "_text_entry", None)
-        return (st, ui._settings_page, g(ui, "_settings_scroll", 0), g(ui, "_settings_idx", 0),
-                g(ui, "_lora_field", 0), g(ui, "_tcp_field", 0), (te[0], te[2]) if te else None,
-                g(ui, "_setup_gen", 0), len(ui._wifi_networks),
+        return (st, ui._settings_page, g(ui, "_settings_scroll", 0), g(ui, "_setup_cat_scroll", 0),
+                g(ui, "_settings_idx", 0), g(ui, "_lora_field", 0), g(ui, "_tcp_field", 0),
+                (te[0], te[2]) if te else None, g(ui, "_setup_gen", 0), len(ui._wifi_networks),
                 ui._wifi_connected, ui._tcp_enabled, ui.lora_online)
     if st == _u.STATE_SHELL:
         return (st, ui._shell_menu, g(ui, "_shell_view", 0), g(ui, "_shell_menu_idx", 0),
-                g(ui, "_menu_gen", 0))
+                g(ui, "_menu_gen", 0), g(ui, "_shell_quit_armed", False), g(ui, "_shell_font_idx", 0))
     if st in (_u.STATE_RRC_ROOMS, _u.STATE_RRC_CHAT):
         lst = None
         if ui._rrc_panel:
@@ -253,9 +282,9 @@ def layout_key(ui):
             # not move another row under a finger already on its way down.
             src = ui._rrc_rooms if g(ui, "_rrc_panel_kind", None) == "rooms" else ui._rrc_roster
             sc = g(ui, "_rrc_panel_scroll", 0)
-            lst = (len(src), tuple(src[max(0, sc - 1):sc + 5]))   # the rows on screen (the picker's first is the join row)
+            lst = (len(src), tuple(src[max(0, sc - 1):sc + 6]))
         return (st, ui._rrc_panel, g(ui, "_rrc_panel_kind", None), g(ui, "_rrc_panel_scroll", 0),
-                g(ui, "_rrc_panel_idx", 0), ui._rrc_prompt, lst)
+                g(ui, "_rrc_panel_idx", 0), ui._rrc_prompt, bool(ui._rrc_input), lst)
     return (st,)
 
 
@@ -278,8 +307,9 @@ def _rows(ui):
         n = _u.BODY_ROWS - 1
         return full + (y0, n, 0, ui.chat_cursor, n)
     if st == _u.STATE_BROWSER:
-        n = _u.BODY_ROWS - 1
-        return full + (y0, n, 0, ui.browser_cursor,
+        n = ui._browser_rows()
+        by = _u._pro.BROWSER_Y if _u._pro is not None else y0
+        return full + (by, n, 0, ui.browser_cursor,
                        min(n, max(0, len(ui.browser_lines) - ui.browser_scroll)))
     if st == _u.STATE_SETTINGS:
         n = _u.BODY_ROWS - 1
@@ -365,6 +395,27 @@ def _footer_live(ui):
 
 def _tap_footer(ui, x):
     if not _footer_live(ui):
+        # On Pro while typing, ONLY the dedicated solid-ink Send pill ("send",
+        # "rrc_send", "shell_send") is live -- stale hint zones from earlier
+        # frames can never accidentally fire.
+        if _u._pro is not None:
+            if ui.state == _u.STATE_CHAT and len(ui.cmd_buf):
+                for st, x0, x1, key in ui._hint_zones:
+                    if st == ui.state and key == "send" and x0 <= x < x1:
+                        ui.handle_key(b'\r')
+                        return True
+            elif ((ui.state == _u.STATE_RRC_CHAT and ui._rrc_input)
+                  or (ui.state == _u.STATE_RRC_ROOMS and ui._rrc_prompt)):
+                for st, x0, x1, key in ui._hint_zones:
+                    if st == ui.state and key == "rrc_send" and x0 <= x < x1:
+                        import rrc_ui
+                        rrc_ui.handle_key(ui, 13, b'\r')
+                        return True
+            elif ui.state == _u.STATE_SHELL and not ui._shell_menu and ui._shell_line_mode and len(ui._shell_input):
+                for st, x0, x1, key in ui._hint_zones:
+                    if st == ui.state and key == "shell_send" and x0 <= x < x1:
+                        ui.handle_key(b'\r')
+                        return True
         return False
     best = None
     dist = _FOOT_SNAP + 1
@@ -378,6 +429,36 @@ def _tap_footer(ui, x):
         return False
     if (_pro_setup(ui) or _pro_menu(ui)) and best in ("click", b'\r'):
         return False                  # rows act under the finger there; this would act on another
+    if ui.state == _u.STATE_SHELL and not ui._shell_menu and best != "shell_quit" and getattr(ui, "_shell_quit_armed", False):
+        ui._shell_quit_armed = False
+        ui.dirty = True
+    if best == "browser_dismiss":
+        ui.browser_status = None
+        ui._browser_status_until = 0
+        ui.dirty = True
+        return True
+    if best == "menu" and _u._pro is not None:
+        return _u._pro.menu_open(ui)
+    if best == "shell_font" and _u._pro is not None:
+        ui._shell_font_idx = (ui._shell_font_idx + 1) % len(_u._SHELL_FONTS)
+        ui._set_shell_font(notify=True)
+        return True
+    if best == "shell_quit" and _u._pro is not None:
+        if getattr(ui, "_shell_quit_armed", False):
+            ui._shell_quit_armed = False
+            ui._leave_shell()
+        else:
+            ui._shell_quit_armed = True
+            ui.dirty = True
+        return True
+    if best == "rrc_join_prompt" and _u._pro is not None:
+        import rrc_ui
+        if ui._rrc_panel:
+            rrc_ui.panel_close(ui)
+        ui._rrc_prompt = True
+        ui._rrc_input = ""
+        ui.dirty = True
+        return True
     if best == "click":
         ui.nav_event("click")         # NOT Enter: in the shell Enter goes to the remote
         return True
@@ -470,12 +551,16 @@ def _back(ui, from_header):
 def _pro_row(ui, y):
     """Index into the list of the Pro row at y, or -1."""
     p = _u._pro
-    i = (y - p.LIST_Y) // p.ROW_H
-    ia, sa, keys = _lists(ui)
-    if y < p.LIST_Y or i >= _u.LIST_ROWS:
+    if y < p.NODE_Y or y >= p.DOCK_Y:
         return -1
-    t = getattr(ui, sa) + i
-    return t if t < len(keys) else -1
+    rects = getattr(ui, "_pro_row_rects", None)
+    if rects is None:
+        items, _ = p._node_layout(ui)
+        rects = [(ry, rh, d[0]) for k, ry, rh, d in items if k == "row"]
+    for ry, rh, orig_idx in rects:
+        if ry <= y < ry + rh:
+            return orig_idx
+    return -1
 
 
 def _pro_select(ui, target):
@@ -487,14 +572,14 @@ def _tap_pro_list(ui, x, y):
     p = _u._pro
     if ui._sheet is not None:
         y0, n = p.sheet_rect(ui)
-        if y0 <= y < p.TOOL_Y and x < _u.SBAR_X:
+        if y0 <= y < p.TOOL_Y and x < _u.SCREEN_W:
             p.sheet_act(ui, (y - y0) // p.ROW_H)
         else:
             p.sheet_close(ui)              # anywhere else: just close
         return True
-    if y >= p.TOOL_Y:                      # the list's last row runs right up to it
+    if y >= p.DOCK_Y:                      # floating bottom dock: + New / Menu
         return _tap_footer(ui, x)
-    if y < p.LIST_Y:
+    if y < p.NODE_Y:
         if y < _u.NAV_H and x >= _u.SCREEN_W * 2 // 3:
             ui.handle_key(b's')
             return True
@@ -503,33 +588,36 @@ def _tap_pro_list(ui, x, y):
     if target < 0:
         return False
     _pro_select(ui, target)
-    if x >= p.DOTS_X and p.sheet_open(ui):
-        return True                        # + New has no sheet: its dots act as a tap
-    ui.nav_event("click")                  # one tap opens: the rows are finger-sized
+    ui.nav_event("click")                  # one tap opens; long-press opens row actions sheet
     return True
 
 
 def _tap_pro_chat(ui, y):
-    """The Pro's chat: tiles are the only tap targets in the body. A tap on
-    text does nothing -- the time is on every block, so a selection would buy
+    """The Pro's chat: media pills are the only tap targets in the body. A tap
+    on text does nothing -- time is on every block, so a selection would buy
     a 700 ms refresh and no information."""
     i = -1
-    ys = getattr(ui, "_chat_ys", ())       # where draw_chat put each row: blocks have gaps
+    ys = getattr(ui, "_chat_ys", ())       # [(core_y, core_h), ...] from draw_chat
     for k in range(len(ys)):
-        if ys[k] <= y < ys[k] + _u.CHAR_H:
+        entry = ys[k]
+        if isinstance(entry, tuple):
+            ry, rh = entry
+        else:
+            ry, rh = entry, _u.CHAR_H
+        if ry <= y < ry + rh:
             i = k
             break
     if i < 0:
         return False
     mid = ui._visible_image_lines.get(i)
     if mid is not None:
-        if (ui.selected_peer, mid) not in ui._image_cache:
+        if not ui._has_image(ui.selected_peer, mid):
             return False                   # expired: nothing to open
     elif i not in ui._visible_audio_lines:
         return False
     else:
         # A voice clip plays where it is: borrow the cursor for the call and
-        # put it back, or the tile stays inverted and the mic hint is gone.
+        # put it back, or the pill stays focused and the mic hint is gone.
         old = ui.chat_cursor
         ui.chat_cursor = i
         ui._chat_open_cursor_media()
@@ -543,6 +631,9 @@ def _tap_pro_chat(ui, y):
 
 def _tap(ui, x, y):
     st = ui.state
+    if y < _u.NAV_H and ui._audio_status and ui.on_audio_stop is not None:
+        if ui.on_audio_stop():
+            return True
     if _pro_list(ui):
         return _tap_pro_list(ui, x, y)
     if st == _u.STATE_IMAGE:
@@ -557,12 +648,124 @@ def _tap(ui, x, y):
             mid = _u.BODY_Y + (_u.BODY_ROWS // 2) * _u.CHAR_H
         ui.handle_key(b'\r' if y < mid else b'\x08')
         return True
-    if _pro_setup(ui) and _u._pro.LIST_Y <= y < _u._pro.TOOL_Y:
-        return _tap_pro_setup(ui, y)
-    if _pro_find(ui) and _u._pro.FIND_Y <= y < _u._pro.FIND_Y + _u._pro.FIND_ROWS * _u._pro.ROW_H:
+    if st == _u.STATE_NODES and ui._find and _u._pro is not None:
+        p = _u._pro
+        if y < p.FIND_Y:
+            if y < _u.NAV_H and x >= _u.SCREEN_W * 2 // 3:
+                return False              # clock never opens Setup over Lookup
+            ui._find_close()
+            return True
+        if y >= p.DOCK_Y:
+            for hst, x0, x1, key in ui._hint_zones:
+                if hst == st and x0 <= x < x1:
+                    if key == "find_listen":
+                        ui.handle_key(b'0')
+                        return True
+                    if key == "find_listen_stop":
+                        ui._listen_end()
+                        return True
+                    if key == "find_pick":
+                        ui._find_pick()
+                        return True
+            return False
+        if _pro_find(ui):
+            return _tap_pro_rows(ui, y)
+        return False
+    if _pro_setup(ui) and y >= _u._pro.SETUP_CAT_Y - 2:
+        return _tap_pro_setup(ui, x, y)
+    if _pro_wifi(ui) and _u._pro.LIST_Y <= y < _u._pro.TOOL_Y:
         return _tap_pro_rows(ui, y)
-    if (_pro_wifi(ui) or _pro_menu(ui)) and _u._pro.LIST_Y <= y < _u._pro.TOOL_Y:
-        return _tap_pro_rows(ui, y)
+    if _pro_menu(ui):
+        if y >= _u._pro.SHELL_DOCK_Y:
+            return _tap_footer(ui, x)
+        if y >= _u._pro.CTRL_MENU_Y:
+            return _tap_pro_rows(ui, y)
+        return _tap_header(ui, x)
+    if st == _u.STATE_SHELL and _u._pro is not None:
+        if y >= _u._pro.SHELL_DOCK_Y:
+            return _tap_footer(ui, x)
+        if getattr(ui, "_shell_quit_armed", False):
+            ui._shell_quit_armed = False
+            ui.dirty = True
+            return True
+        return False
+    if _pro_panel(ui):
+        import rrc_ui
+        p = _u._pro
+        if y < p.CHAT_HDR_Y + p.CHAT_HDR_H:
+            rrc_ui.panel_close(ui)
+            return True
+        if y >= p.RRC_DOCK_Y:
+            if ui._rrc_panel_kind == "rooms":
+                if x < 176:
+                    rrc_ui.panel_close(ui)
+                    ui._rrc_prompt = True
+                    ui._rrc_input = ""
+                    ui.dirty = True
+                else:
+                    rrc_ui.panel_close(ui)
+                return True
+            if x < 92:
+                rrc_ui.panel_close(ui)
+                return True
+            return False
+        rects = getattr(ui, "_rrc_panel_rects", None)
+        if rects is None:
+            _, rects, _, _, _ = p.rrc_panel_rects(ui)
+        for ry, rh, orig_i in rects:
+            if ry <= y < ry + rh:
+                ui._rrc_panel_idx = orig_i
+                ui.dirty = True
+                rrc_ui.panel_click(ui)
+                return True
+        return False
+    if st in (_u.STATE_RRC_ROOMS, _u.STATE_RRC_CHAT) and _u._pro is not None:
+        if y >= _u._pro.RRC_DOCK_Y:
+            return _tap_footer(ui, x)
+        if y < _u._pro.RRC_BODY_Y:
+            return _tap_header(ui, x)
+        return False
+    if st == _u.STATE_BROWSER and _u._pro is not None:
+        if y >= _u._pro.BROWSER_DOCK_Y:
+            return _tap_footer(ui, x)
+        if y < _u._pro.BROWSER_Y:
+            return _tap_header(ui, x)
+        i = (y - _u._pro.BROWSER_Y) // _u.CHAR_H
+        n = min(ui._browser_rows(), max(0, len(ui.browser_lines) - ui.browser_scroll))
+        if i < 0 or i >= n:
+            return False
+        doc_i = ui.browser_scroll + i
+        # If tapping a multi-link row, pick the specific link under x!
+        row_links = []
+        if 0 <= doc_i < len(ui.browser_lines):
+            row_spans = ui.browser_lines[doc_i]
+            if row_spans and isinstance(row_spans[0], tuple) and len(row_spans[0]) >= 5:
+                row_links = ui._browser_row_links(doc_i)
+                if len(row_links) > 1:
+                    col_hit = (x - _u._pro.BROWSER_PAD_X) // _u.CHAR_W
+                    for col, text, _fg, _bg, link in row_spans:
+                        if link is not None and col <= col_hit < col + len(text):
+                            sub = row_links.index(link)
+                            if i == ui.browser_cursor and ui._browser_link_sub == sub:
+                                ui.nav_event("click")
+                            else:
+                                ui.browser_cursor = i
+                                ui._browser_link_sub = sub
+                                ui.dirty = True
+                            return True
+        if i == ui.browser_cursor:
+            ui.nav_event("click")
+        elif ui.browser_cursor < 0:
+            _steps(ui, i + 1)
+        else:
+            _steps(ui, i - ui.browser_cursor)
+        return True
+    if st == _u.STATE_CHAT and _u._pro is not None:
+        if y >= _u._pro.CHAT_INPUT_Y:
+            return _tap_footer(ui, x)
+        if y < _u._pro.CHAT_Y:
+            return _tap_header(ui, x)
+        return _tap_pro_chat(ui, y)
     if y >= _u.SEP_Y - 6:
         if _pro_panel(ui):
             # Outside the box closes it. The footer's (ENT) hint must not
@@ -599,6 +802,41 @@ def _tap(ui, x, y):
             ui.handle_key(b's')
             return True
         return _tap_header(ui, x)
+    if st == _u.STATE_BROWSER and _u._pro is not None:
+        if y >= _u._pro.BROWSER_DOCK_Y:
+            return _tap_footer(ui, x)
+        if y < _u._pro.BROWSER_Y:
+            return _tap_header(ui, x)
+        i = (y - _u._pro.BROWSER_Y) // _u.CHAR_H
+        n = min(ui._browser_rows(), max(0, len(ui.browser_lines) - ui.browser_scroll))
+        if i < 0 or i >= n:
+            return False
+        doc_i = ui.browser_scroll + i
+        # If tapping a multi-link row, pick the specific link under x!
+        row_links = []
+        if 0 <= doc_i < len(ui.browser_lines):
+            row_spans = ui.browser_lines[doc_i]
+            if row_spans and isinstance(row_spans[0], tuple) and len(row_spans[0]) >= 5:
+                row_links = ui._browser_row_links(doc_i)
+                if len(row_links) > 1:
+                    col_hit = (x - _u._pro.BROWSER_PAD_X) // _u.CHAR_W
+                    for col, text, _fg, _bg, link in row_spans:
+                        if link is not None and col <= col_hit < col + len(text):
+                            sub = row_links.index(link)
+                            if i == ui.browser_cursor and ui._browser_link_sub == sub:
+                                ui.nav_event("click")
+                            else:
+                                ui.browser_cursor = i
+                                ui._browser_link_sub = sub
+                                ui.dirty = True
+                            return True
+        if i == ui.browser_cursor:
+            ui.nav_event("click")
+        elif ui.browser_cursor < 0:
+            _steps(ui, i + 1)
+        else:
+            _steps(ui, i - ui.browser_cursor)
+        return True
     if st == _u.STATE_CHAT and _u._pro is not None:
         return _tap_pro_chat(ui, y)
     if st == _u.STATE_SETTINGS and ui._settings_page in (_u._SET_LORA, _u._SET_TCP_HOST):
@@ -686,9 +924,15 @@ def _swipe(ui, d, y):
             return True
         if page == _u._SET_MAIN and _u._pro is not None:
             p = _u._pro
-            i = (y - p.LIST_Y) // p.ROW_H
-            if (i < 0 or i >= p.SETUP_ROWS or ui._settings_scroll + i != p.setup_row(ui)
-                    or ui._settings_idx not in (4, 7, 8, 11)):
+            rects = getattr(ui, "_setup_row_rects", None)
+            if not rects:
+                _, rects, _, _, _, _, _, _, _ = p.setup_row_rects(ui)
+            hit = None
+            for ry, rh, sidx in rects:
+                if ry <= y < ry + rh:
+                    hit = sidx
+                    break
+            if hit is None or hit != ui._settings_idx or hit not in (4, 7, 8, 11):
                 return False               # only the selected row, and only one with a value to step
             ui._settings_adjust(d)
             return True

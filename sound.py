@@ -83,6 +83,8 @@ class Sound:
         self.volume = 8       # 0-10, default 8
         self._pcm_scratch = None  # reusable buffer for volume-scaled playback
         self._i2s = None
+        self._tx_cfg = None       # (bck, ws, dout, port) for stop_tx() reinit
+        self._playing_pcm = False # True while play_pcm_async owns I2S TX
         self.gain = 1
         self.pitch = 1
         self._rx_buf = None
@@ -106,6 +108,7 @@ class Sound:
         """
         self.gain = gain
         self.pitch = pitch
+        self._tx_cfg = (bck, ws, dout, port)
         # port: the Pro plays on I2S 1, because its PDM microphone needs
         # port 0 (the S3's only PDM receiver); the v1 plays on 0.
         self._i2s = I2S(
@@ -184,18 +187,34 @@ class Sound:
 
     def play_rx(self):
         """Play incoming message notification."""
-        if self.enabled and self._i2s and self._rx_buf:
+        if self.enabled and self._i2s and self._rx_buf and not self._playing_pcm:
             self._i2s.write(self._rx_buf)
 
     def play_tx(self):
         """Play outgoing message notification."""
-        if self.enabled and self._i2s and self._tx_buf:
+        if self.enabled and self._i2s and self._tx_buf and not self._playing_pcm:
             self._i2s.write(self._tx_buf)
 
     def play_announce(self):
         """Play announce notification."""
-        if self.enabled and self._i2s and self._ann_buf:
+        if self.enabled and self._i2s and self._ann_buf and not self._playing_pcm:
             self._i2s.write(self._ann_buf)
+
+    def stop_tx(self):
+        """Flush queued TX DMA buffers immediately (~1ms) and restore BLOCKING mode."""
+        if self._i2s is None or self._tx_cfg is None:
+            return
+        bck, ws, dout, _port = self._tx_cfg
+        self._i2s.init(
+            sck=Pin(bck),
+            ws=Pin(ws),
+            sd=Pin(dout),
+            mode=I2S.TX,
+            bits=_BITS,
+            format=I2S.MONO,
+            rate=_RATE,
+            ibuf=16384,
+        )
 
     def play_pcm(self, pcm_bytes):
         """Play raw 16-bit LE signed PCM at 8kHz mono, attenuated by volume."""
@@ -210,6 +229,71 @@ class Sound:
         mv = memoryview(self._pcm_scratch)[:n]
         _scale_pcm(mv, pcm_bytes, n // 2, self.volume * 256 * self.gain // 10)
         self._i2s.write(mv)
+
+    async def play_pcm_async(self, pcm_bytes, should_stop=None):
+        """Stream 16-bit LE signed PCM at 8kHz mono via uasyncio.StreamWriter.
+
+        ESP32 MicroPython's blocking I2S.write() holds the GIL inside
+        i2s_channel_write(..., portMAX_DELAY), freezing uasyncio (keyboard,
+        trackball, touch, GUI, LoRa) even when called from a _thread.
+        StreamWriter puts I2S into non-blocking ASYNCIO mode so every chunk
+        yields cleanly and should_stop() cuts off audio immediately via
+        stop_tx(). Returns True if stopped early, False if played to the end.
+        """
+        import time
+        import uasyncio as asyncio
+        if not (self.enabled and self._i2s and pcm_bytes) or self.volume == 0:
+            return False
+        self._playing_pcm = True
+        stopped = False
+        restored = False
+        t0 = time.ticks_ms()
+        try:
+            sw = asyncio.StreamWriter(self._i2s, {})
+            chunk = 1024  # 64ms at 8kHz 16-bit mono -> prompt cancel latency
+            mv = memoryview(pcm_bytes)
+            n_total = len(pcm_bytes)
+            i = 0
+            while i < n_total:
+                if (should_stop is not None and should_stop()) or not self.enabled or self.volume == 0:
+                    stopped = True
+                    break
+                end = min(i + chunk, n_total)
+                n = end - i
+                if self.volume >= 10 and self.gain == 1:
+                    buf = mv[i:end]
+                else:
+                    if self._pcm_scratch is None or len(self._pcm_scratch) < n:
+                        self._pcm_scratch = bytearray(n)
+                    buf = memoryview(self._pcm_scratch)[:n]
+                    _scale_pcm(buf, mv[i:end], n // 2,
+                               self.volume * 256 * self.gain // 10)
+                sw.out_buf = buf
+                await sw.drain()
+                i = end
+
+            if stopped:
+                self.stop_tx()
+                restored = True
+            else:
+                # Let audio still queued in DMA finish playing while remaining
+                # cancellable via should_stop().
+                dur_ms = n_total // (_RATE * 2 // 1000)
+                while time.ticks_diff(time.ticks_ms(), t0) < dur_ms:
+                    if (should_stop is not None and should_stop()) or not self.enabled or self.volume == 0:
+                        stopped = True
+                        self.stop_tx()
+                        restored = True
+                        break
+                    await asyncio.sleep_ms(40)
+        finally:
+            if not restored and self._i2s is not None:
+                try:
+                    self._i2s.irq(None)  # restore BLOCKING mode for tones
+                except Exception:
+                    pass
+            self._playing_pcm = False
+        return stopped
 
     def init_mic(self, i2c):
         """Initialize ES7210 mic ADC, MCLK, and I2S(1) RX.

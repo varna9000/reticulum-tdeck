@@ -1,11 +1,10 @@
-# The keyboard backlight shows whether the deck is awake.
+# The keyboard backlight follows the screen's sleep and wake on every board.
 #
-# On a board with a display backlight, sleeping the screen dims it and both
-# saves the power and shows the state. The T-Deck Pro has neither: its e-ink
-# panel holds the last frame with no power, so a sleeping deck and a wedged one
-# look exactly alike, and the inactivity timeout saves nothing at all. There the
-# keyboard light follows the screen instead -- it is the one visible sign the
-# deck is awake, and the largest discretionary draw on the board.
+# On the T-Deck v1 / Plus, sleeping the screen cuts both the display backlight
+# and the keyboard light instead of leaving the keys lit in the dark. On the
+# T-Deck Pro, whose e-ink panel holds the last frame with no power, the
+# keyboard light is also the visible sign the deck is awake and the largest
+# discretionary draw on the board.
 #
 # Two things have to stay true. The user's preference is the master: an
 # explicit OFF is never overridden by a wake. And the sleep/wake path must not
@@ -142,18 +141,29 @@ def test_sleep_never_writes_settings():
     check("but they did drive the hardware", len(d.drives) == 10, str(d.drives))
 
 
-def test_a_board_with_a_display_backlight_is_untouched():
-    """The v1 dims its screen on sleep, which already shows the state and
-    already saves the power. Its keyboard light keeps its old behaviour."""
-    print("a board with a display backlight keeps its old behaviour")
+def test_a_board_with_a_display_backlight_follows_sleep_too():
+    """The v1 / Plus also puts its keyboard light out when the screen sleeps,
+    and brings it back on wake without rewriting settings.json."""
+    print("a board with a display backlight also follows sleep and wake")
     d = Deck(display_backlight=True)
     d.gui.set_kbd_backlight_pref(True)
+    saves_after_pref = len(d.saves)
     d.drives = []
 
     d.gui.sleep_screen()
-    check("sleep leaves the keyboard light alone", d.lit is True, str(d.drives))
+    check("sleep puts the keyboard light out", d.lit is False, str(d.drives))
+    check("sleep keeps the preference on", d.gui._kbd_bl is True)
     d.gui.wake_screen()
-    check("wake leaves it alone too", d.drives == [], str(d.drives))
+    check("wake brings the keyboard light back", d.lit is True, str(d.drives))
+    check("sleep/wake drove off then on", d.drives == [False, True], str(d.drives))
+    check("sleep/wake never rewrote settings.json", len(d.saves) == saves_after_pref, str(d.saves))
+
+    # Lock goes through sleep_screen() too.
+    d.drives = []
+    d.gui.lock()
+    check("lock puts the keyboard light out", d.lit is False, str(d.drives))
+    d.gui.unlock()
+    check("unlock brings the keyboard light back", d.lit is True, str(d.drives))
 
 
 def test_toggling_off_while_awake_puts_it_out():
@@ -285,7 +295,7 @@ if __name__ == "__main__":
     test_light_follows_sleep_without_a_display_backlight()
     test_an_explicit_off_survives_a_wake()
     test_sleep_never_writes_settings()
-    test_a_board_with_a_display_backlight_is_untouched()
+    test_a_board_with_a_display_backlight_follows_sleep_too()
     test_toggling_off_while_awake_puts_it_out()
     test_alt_b_goes_through_the_preference()
     test_a_refused_drive_leaves_the_state_honest()

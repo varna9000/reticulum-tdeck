@@ -44,6 +44,9 @@ LORA_RST  = 17
 LORA_BUSY = 13
 LORA_DIO1 = 45
 
+# --- MicroSD (on shared SPI1) ---
+SDCARD_CS = 39
+
 # --- Keyboard (I2C) ---
 KBD_SCL  = 8
 KBD_SDA  = 18

@@ -214,13 +214,14 @@ def browser_exit():
 
 def _render_page(text):
     """Wrap a micron page to the panel's columns: 40 on the v1's 320 px,
-    30 on the Pro's 240 px. ui.COLS is read here, at render time, rather
-    than imported at module load, so the host tests of this file do not
-    drag in the display stack and can swap the width."""
+    28 on the Pro's 240 px (leaving 8 px margins on both sides). ui.COLS is
+    read here, at render time, rather than imported at module load, so the
+    host tests of this file do not drag in the display stack and can swap
+    the width."""
     import micron
     try:
         import ui
-        width = ui.COLS
+        width = ui._pro.BROWSER_COLS if getattr(ui, "_pro", None) is not None else ui.COLS
     except ImportError:
         width = 40
     return micron.render(text, width)
@@ -228,6 +229,14 @@ def _render_page(text):
 
 def _status(text):
     _gui.browser_status = text
+    # Auto-dismiss terminal notices/errors (e.g. "bad link", "timeout") after 3s;
+    # keep active in-progress states ("finding path...", "linking...", "requesting ...")
+    # until the fetch finishes.
+    if text and not text.endswith("...") and not text.startswith("requesting "):
+        import time
+        _gui._browser_status_until = time.ticks_add(time.ticks_ms(), 3000)
+    else:
+        _gui._browser_status_until = 0
     _gui.dirty = True
 
 

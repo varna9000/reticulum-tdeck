@@ -57,13 +57,22 @@ _SPI_DISP = 40_000_000
 _SPI_LORA = 10_000_000
 spi = SPI(1, baudrate=_SPI_LORA, **_SPI_PINS)
 
-# Display CS — we manage this to keep it deasserted during LoRa ops.
-# LoRa CS is managed internally by the lora-sx126x driver.
+# Display and SD CS — we manage these to keep inactive devices off the shared
+# bus during LoRa / display / SD ops. LoRa CS is driven high once here before
+# the boot clocks; lora-sx126x owns it once the radio initialises.
 _disp_cs = Pin(DISP_CS, Pin.OUT, value=1)
+Pin(getattr(config, "LORA_CS", 9), Pin.OUT, value=1)
+sd_cs = Pin(getattr(config, "SDCARD_CS", 39), Pin.OUT, value=1)
+# M5Launcher boots from SD and can leave an inserted card driving MISO;
+# 80 idle clocks with every CS high releases it before display/LoRa init.
+spi.write(b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff")
+
+_SD_RELEASE_FF = b"\xff\xff\xff\xff\xff\xff\xff\xff"
 
 
 def spi_acquire_display():
     """Acquire SPI bus for display: switch to 40MHz."""
+    sd_cs.value(1)
     spi.init(baudrate=_SPI_DISP, **_SPI_PINS)
 
 
@@ -74,14 +83,30 @@ def spi_release_display():
 
 
 def spi_acquire_lora():
-    """Acquire SPI bus for LoRa: deassert display CS, ensure 10MHz."""
+    """Acquire SPI bus for LoRa: deassert display/SD CS, ensure 10MHz."""
     _disp_cs.value(1)
+    sd_cs.value(1)
     spi.init(baudrate=_SPI_LORA, **_SPI_PINS)
 
 
 def spi_release_lora():
     """Release SPI bus from LoRa."""
     pass  # LoRa driver manages its own CS
+
+
+def spi_acquire_sd(baudrate=None):
+    """Acquire SPI bus for microSD: deassert display CS, set baudrate (default
+    _SPI_LORA = 10MHz, which is a 0 us no-op in machine_hw_spi.c)."""
+    _disp_cs.value(1)
+    spi.init(baudrate=_SPI_LORA if baudrate is None else baudrate, **_SPI_PINS)
+
+
+def spi_release_sd():
+    """Release SPI bus from microSD: raise CS, send 64 idle clocks so the card
+    tri-states MISO for SX1262 and drops into standby, then ensure 10MHz."""
+    sd_cs.value(1)
+    spi.write(_SD_RELEASE_FF)
+    spi.init(baudrate=_SPI_LORA, **_SPI_PINS)
 
 
 # --- Init display ---

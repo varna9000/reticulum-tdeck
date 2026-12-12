@@ -88,7 +88,7 @@ done
 # announce is silently dropped. txb stays 0.
 for f in "$SRC"/lib/lora/*.py; do add "$f" "lora/$(basename "$f")"; done
 
-for f in eink_gdeq031t10.py eink_shim.py tca8418.py cst328.py drv2605.py bq27220.py spleen_8x16.py spleen_6x12.py; do
+for f in eink_gdeq031t10.py eink_shim.py tca8418.py cst328.py drv2605.py bq27220.py spleen_8x16.py spleen_6x12.py sdcard.py; do
     add "$SRC/lib/$f" "lib/$f"
 done
 for f in "$SRC"/lib/shell_*.py; do add "$f" "lib/$(basename "$f")"; done
@@ -116,7 +116,7 @@ printf '# Written by tools/deploy_pro.sh -- see board.py.\nBOARD = "tdeck_pro"\n
 add "$TMP/board_id.py" "board_id.py"
 
 for f in ui.py qr.py sound.py micron.py nomad_browser.py rnsh_proto.py rnsh_client.py \
-         rrc_cbor.py rrc_proto.py rrc_client.py rrc_ui.py \
+         rrc_cbor.py rrc_proto.py rrc_client.py rrc_ui.py chat_store.py \
          terminal.py es7210.py tdeck_node.py; do
     add "$SRC/$f" "$f"
 done
