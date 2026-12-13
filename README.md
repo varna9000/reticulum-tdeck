@@ -1,6 +1,6 @@
 # T-Deck LXMF Messenger
 
-A handheld messenger for the LilyGO T-Deck. It works with no phone signal, no
+A handheld messenger for the LilyGO T-Deck (**T-Deck v1 / Plus** and **T-Deck Pro** e-paper). It works with no phone signal, no
 wifi and no internet — the devices talk to each other directly over long-range
 radio, up to several kilometres. If wifi is available it can use that instead.
 Everything you send is encrypted, and there is no account to sign up for.
@@ -10,11 +10,12 @@ anyone else on that network, not only other T-Decks.
 
 **What you can do with it**
 
-- Send and receive text messages
-- Send photos, and view the ones you receive on screen
+- Send and receive text messages (with optional microSD persistence)
+- View photos you receive on screen (JPEG and WebP, dithered on e-paper)
 - Record short voice messages and play the ones people send you
-- Read pages that others publish on the network
-- Open a command line on a remote computer
+- Join multi-user RRC chat rooms
+- Read NomadNet pages that others publish on the network
+- Open a command line (`rnsh`) on a remote computer
 
 Text displays in English as well as Bulgarian, Russian, Ukrainian and Belarusian.
 
@@ -31,9 +32,9 @@ Text displays in English as well as Bulgarian, Russian, Ukrainian and Belarusian
 <img src="images/tdeck-family.jpeg" width="24%" alt="T-Deck v1 and T-Deck Pro chatting over LoRa alongside a LilyGO T-Watch repeater"/>
 </p>
 
-## Releases now ship through M5Launcher
+## Installing via M5Launcher
 
-From this release on, the firmware is published for **[M5Launcher](https://github.com/bmorcelli/Launcher)**:
+T-Deck v1 / Plus releases ship for **[M5Launcher](https://github.com/bmorcelli/Launcher)**:
 copy the `.bin` onto a microSD card and install it from the Launcher's menu on the device. No cable,
 no drivers, no download-mode button combination. The Launcher stays on the T-Deck afterwards, so you
 can keep other firmware alongside this one and switch between them.
@@ -41,26 +42,37 @@ can keep other firmware alongside this one and switch between them.
 Get M5Launcher: **[github.com/bmorcelli/Launcher](https://github.com/bmorcelli/Launcher)** ·
 [downloads](https://github.com/bmorcelli/Launcher/releases)
 
-Flashing over USB still works and is described below — you need it once, to put the Launcher on a
-T-Deck that does not have it yet.
+Flashing over USB still works and is described below — you need it once to put the Launcher on a
+T-Deck v1 / Plus that does not have it yet, and it is how the T-Deck Pro is flashed.
 
 ## Hardware
 
-- **Board**: LilyGO T-Deck v1 (ESP32-S3)
+**LilyGO T-Deck v1 / Plus (ESP32-S3)**
 - **Radio**: Semtech SX1262 LoRa transceiver (shared SPI bus with display)
-- **Display**: ST7789 320x240 TFT (landscape)
+- **Display**: ST7789 320×240 colour TFT (landscape)
 - **Input**: QWERTY keyboard (I2C) + trackball with click button
 - **Audio**: MAX98357A I2S amplifier + ES7210 ADC microphone — Codec2 voice messaging
+- **Storage**: microSD card slot (M5Launcher + optional chat/media persistence)
 - **Battery**: LiPo with ADC voltage monitoring
+
+**LilyGO T-Deck Pro (ESP32-S3)**
+- **Radio**: Semtech SX1262 LoRa transceiver (shared SPI bus with display)
+- **Display**: GDEQ031T10 240×320 1-bit e-paper (portrait)
+- **Input**: TCA8418 QWERTY keyboard (I2C) + CST328 capacitive touch + DRV2605 haptic motor
+- **Audio**: PDM microphone + PCM5102A I2S DAC (or A7682E 4G modem module, auto-detected at boot)
+- **Storage**: microSD card slot (optional chat/media persistence)
+- **Battery**: LiPo with BQ27220 fuel gauge & BQ25896 PMU
 
 ## Setup
 
-Two files are published with each release:
+Four files are published with each release (two per board):
 
-| File | Use it when | Keeps identity & messages? |
-|---|---|---|
-| `tdeck_firmware.bin` (4 MB) | First install, or when you want a clean device | No — sets up fresh storage |
-| `tdeck_update.bin` (2 MB) | Updating a T-Deck that already runs this | **Yes** |
+| File | Board | Use it when | Keeps identity & messages? |
+|---|---|---|---|
+| `tdeck_firmware.bin` (4 MB) | T-Deck v1 / Plus | First install, or when you want a clean device | No — sets up fresh storage |
+| `tdeck_update.bin` (~1.9 MB) | T-Deck v1 / Plus | Updating an existing install (M5Launcher or USB `0x10000`) | **Yes** |
+| `tdeck_pro_firmware.bin` (4 MB) | T-Deck Pro | First install, or when you want a clean device | No — sets up fresh storage |
+| `tdeck_pro_update.bin` (~2.0 MB) | T-Deck Pro | Updating an existing install (USB `0x10000`) | **Yes** |
 
 `tdeck_firmware.bin` is the complete image and works **both ways**: install it from an SD card
 through M5Launcher (Option A) or flash it over USB with esptool (Option B). It is the same download
@@ -101,9 +113,9 @@ with a new identity and an empty message history, exactly as it would after flas
 > device then boots with no filesystem at all. Deleting old **update** slots is safe — an app-only
 > install registers no storage of its own.
 
-> **Slot size (T-Deck v1).** The app is about 1.9 MB (1,945,056 bytes in v1.16.0). It fits the
-> Launcher's 2 MB slots but not a smaller one; some layouts end with a 1856 KB slot. If an install
-> fails or the Launcher refuses the update, install to a 2 MB slot.
+> **Slot size (T-Deck v1).** The app is ~1.9 MB (`1,969,408` bytes in v1.17.0). It fits the
+> Launcher's 2 MB slots (`2,097,152` bytes) but not a smaller one; some layouts end with a 1856 KB
+> slot. If an install fails or the Launcher refuses the update, install to a 2 MB slot.
 
 #### Updating without taking the SD card out
 
@@ -145,20 +157,20 @@ The T-Deck must be in **download mode** to flash: short GPIO0 to GND while press
 
 | Layer | Contents |
 |---|---|
-| **Frozen in ROM** | ui.py, sound.py, es7210.py, micron.py, nomad_browser.py, rnsh_proto.py, rnsh_client.py, terminal.py, display fonts (spleen_8x16 + shell grids), the SX1262 driver (lora/, vendored in `lib/lora`), full urns/ stack (reticulum, Channel, LXMF, Reticulum 1.6 stamps, crypto, interfaces) |
-| **C drivers in ROM** | Russ Hughes st7789_mpy (DMA-accelerated ST7789 display) + the codec/crypto modules: ed25519_fast, bz2_fast, codec2_fast, tjpgd_fast, webp_fast |
-| **On filesystem** | main.py (tdeck_node.py), tdeck_config.py, logo.jpg |
+| **Frozen in ROM** | `main.py` (`tdeck_node.py`), `splash_logo.py`, `board*.py`, `ui.py` (plus `ui_pro.py`, `touch_*.py`, e-ink/touch/haptics/fuel-gauge drivers on Pro), `chat_store.py`, `sdcard.py`, `power.py`, `supervise.py`, `sound.py`, `es7210.py`, `dtmf.py`, `qr.py`, `micron.py`, `nomad_browser.py`, `rnsh_proto.py`, `rnsh_client.py`, `rrc_*.py`, `terminal.py`, display fonts (`spleen_8x16` + shell grids), the SX1262 driver (`lora/`, vendored in `lib/lora`), full `urns/` stack (Reticulum, Channel, LXMF, Reticulum 1.6 stamps, crypto, interfaces), and a fallback copy of the board config |
+| **C drivers in ROM** | Russ Hughes `st7789_mpy` (DMA-accelerated ST7789 display) + `ed25519_fast`, `bz2_fast`, `codec2_fast`, `tjpgd_fast`, `webp_fast`, `lowpower`, and `pdm_mic` |
+| **On filesystem** | `tdeck_config.py`, `logo.jpg` (v1); `tdeck_pro_config.py` (Pro) |
 
-Frozen modules execute directly from flash ROM — zero RAM overhead, instant imports. The two user-editable files (`main.py` and `tdeck_config.py`) are on the filesystem so users can modify pin configs, radio parameters, or app behavior without rebuilding firmware.
+Frozen modules execute directly from flash ROM — zero RAM overhead, instant imports. Because `main.py` is frozen, app-only updates (`*_update.bin`) keep the entry point in lockstep with the frozen modules while leaving `/rns` untouched. The board config (`tdeck_config.py` or `tdeck_pro_config.py`) stays on the filesystem (shadowing the frozen fallback) so you can edit radio defaults or options without rebuilding firmware.
 
 #### T-Deck Pro (e-ink)
 
-Two things to set in `tdeck_pro_config.py` before building (it stays editable on the device too):
+Two hardware options in `tdeck_pro_config.py` default to `"auto"` and can be overridden before building or on the device:
 
 - `BOARD_REV`: `"auto"` (default) detects the revision at boot over I2C the way LilyGO documents it (a DRV2605 at 0x5A is V1.1, an XL9555 at 0x20 is MAX); set `"1.0"`, `"1.1"` or `"max"` to override. The revisions differ in the panel reset line and the 1.8 V gate; a V1.1 on the V1.0 map can boot to a blank panel.
 - `HAS_AUDIO`: `"auto"` (default) finds out on the first boot whether the module slot holds the PCM5102A audio DAC or the A7682E 4G modem, the way LilyGO's factory firmware does (power the slot, send AT for up to ~12 s; silence means the DAC), shows a notice on the panel meanwhile, and saves the answer together with the revision in `/tdeck_pro_hw.json` so no later boot probes again. `True` or `False` overrides it. Delete that file to detect again. The two modules share GPIO 7/8/9, which is why this is decided before the DAC is driven.
 
-The colour UI is drawn unchanged and converted for the 1-bit panel on the way out: every colour becomes ink or paper by luminance, with the mapping inverted (the app paints light text on dark backgrounds, which on paper would flood the panel with ink), selected rows and the active tab are shown inverted since there is no highlight shade, and images are dithered (see Image Viewing). Full refreshes happen only on screen changes; everything else is a quiet partial update.
+The Pro runs a dedicated 1-bit e-paper UI (`ui_pro.py` + `touch_ui.py` + Pro renderers in `nomad_browser.py` and `rrc_ui.py`): icon tabs, calm card-style lists with `PINNED` / `RECENT` sections, dark rounded pills for outgoing chat bubbles and active controls, inset `< Title` back headers, floating rounded bottom pill docks (`+ New · N heard` + `Menu`, chat composer with mic button, NomadNet `[ < Back ] [ ▲ Link ▼ / ▲ N/M ▼ ] [ ↻ Reload / Open ]`), bottom action sheets, a 3-tab Setup (`Radio | Device | ID`), and Floyd-Steinberg dithered image viewing. Full refreshes happen on screen changes; everything else is a quiet partial update.
 
 The Pro has no trackball; its **alt** key (sticky, tap it then the letter within 1.5 s) carries the navigation the v1 does with the ball:
 
@@ -167,21 +179,28 @@ The Pro has no trackball; its **alt** key (sticky, tap it then the letter within
 | Up / down (cursor, scroll) | alt+E / alt+X (bare e / x also work on list screens) |
 | Left / right (tabs, paging) | alt+S / alt+F (bare b cycles tabs) |
 | Click (open, select) | alt+W, or Enter where the screen has no text field |
-
-The touch panel carries the same navigation by finger. A tap on a row selects it and acts (rows that drop a link or quit a shell take a second tap to confirm). A drag or flick moves lists and pages the way a phone does: finger up shows what is below, finger down what is above, and the highlight keeps its place on the screen while the rows move under it; at the top or bottom nothing moves. A swipe to the right is back on any screen with no other use for it; a sideways swipe on the selected Setup row steps its value, and on the node list it changes tab. A long press opens a row's menu. A tap on a tab in the tab bar switches to it; Lookup, Chat, Setup, Terminal, RRC and NomadNet pages use floating rounded pill docks and inset `< title` back headers.
 | Back | Backspace on an empty field |
 | Keyboard backlight | alt+B |
+
+The touch panel carries the same navigation by finger. A tap on a row selects it and acts (rows that drop a link or quit a shell take a second tap to confirm). A drag or flick moves lists and pages the way a phone does: finger up shows what is below, finger down what is above, and the highlight keeps its place on the screen while the rows move under it; at the top or bottom nothing moves. A swipe to the right is back on any screen with no other use for it; a sideways swipe on the selected Setup row steps its value, and on the node list it changes tab. A long press opens a row's action sheet. A tap on a tab in the tab bar switches to it, and Setup's `Radio | Device | ID` pills switch categories by tap.
 
 The Pro gets its own image: `bash tools/build_firmware.sh --pro` writes
 `tools/firmware_build/pro/tdeck_pro_firmware.bin` (full, 4 MB) and `tdeck_pro_update.bin` (app
 only). It is a separate build variant — quad PSRAM instead of the v1's octal, the e-ink, TCA8418
-keyboard and BQ27220 fuel-gauge drivers frozen in, `board_id` preset to `tdeck_pro`, and **no UART
-REPL**: UART0's RX pin is the Pro's GPS TX, and the GPS stream fills the stdin buffer the USB port
-shares, which leaves USB deaf to Ctrl-C while the app runs. Flash it exactly like the v1 image:
+keyboard, CST328 touch, DRV2605 haptics and BQ27220 fuel-gauge drivers frozen in, `board_id` preset
+to `tdeck_pro`, and **no UART REPL**: UART0's RX pin is the Pro's GPS TX, and the GPS stream fills
+the stdin buffer the USB port shares, which leaves USB deaf to Ctrl-C while the app runs. Flash a
+fresh Pro with:
 
 ```bash
 esptool --chip esp32s3 --port /dev/cu.usbmodem* erase-flash
 esptool --chip esp32s3 --port /dev/cu.usbmodem* write-flash 0x0 tools/firmware_build/pro/tdeck_pro_firmware.bin
+```
+
+To update an already-flashed Pro without wiping `/rns` (identity, settings, favourites), flash only the app image at `0x10000` (no `erase-flash`):
+
+```bash
+esptool --chip esp32s3 --port /dev/cu.usbmodem* write-flash 0x10000 tools/firmware_build/pro/tdeck_pro_update.bin
 ```
 
 Enter download mode by holding **BOOT** while pressing reset. Two quirks of the Pro's USB-serial-JTAG
@@ -227,8 +246,8 @@ mpremote cp lib/lora/__init__.py lib/lora/modem.py lib/lora/sx126x.py lib/lora/s
 The Reticulum stack is not vendored in this repo — it lives in the `vendor/uP-reticulum` git submodule. On stock MicroPython the native modules load from `/lib` as natmod `.mpy` files (xtensawin builds; `ed25519_fast` and `bz2_fast` are the submodule's, kept identical by `tests/test_frozen_urns.py`, and `ed25519_fast` also carries the Reticulum 1.6 stamp search). urns uploads as `.py` (optionally compile it with `mpy-cross -march=xtensawin` for faster imports).
 
 ```bash
-# Upload native C modules (crypto + JPEG + Codec2)
-mpremote cp lib/ed25519_fast_xtensawin.mpy lib/bz2_fast_xtensawin.mpy lib/tjpgd_fast_xtensawin.mpy lib/codec2_fast_xtensawin.mpy :/lib/
+# Upload native C modules (crypto + JPEG + WebP + Codec2)
+mpremote cp lib/ed25519_fast_xtensawin.mpy lib/bz2_fast_xtensawin.mpy lib/tjpgd_fast_xtensawin.mpy lib/webp_fast_xtensawin.mpy lib/codec2_fast_xtensawin.mpy :/lib/
 
 # Upload uP-reticulum library from the submodule
 # (clone with --recursive, or run: git submodule update --init)
@@ -236,9 +255,9 @@ mpremote cp -r vendor/uP-reticulum/firmware/urns/ :/lib/urns/
 mpremote cp vendor/uP-reticulum/firmware/lora_boards.py :
 mpremote cp vendor/uP-reticulum/firmware/peripherals/adc_reader.py :
 
-# Upload T-Deck app files
-mpremote cp tdeck_node.py ui.py sound.py es7210.py micron.py nomad_browser.py tdeck_config.py :
-mpremote cp lib/st7789py.mpy :/lib/
+# Upload T-Deck v1 app files
+mpremote cp tdeck_node.py board.py board_id.py board_tdeck_v1.py tdeck_config.py ui.py power.py supervise.py chat_store.py sound.py es7210.py dtmf.py qr.py micron.py nomad_browser.py rnsh_proto.py rnsh_client.py rrc_cbor.py rrc_proto.py rrc_client.py rrc_ui.py terminal.py :
+mpremote cp lib/st7789py.mpy lib/sdcard.py :/lib/
 mpremote cp lib/spleen_8x16.py lib/spleen_6x12.py lib/shell_6x10.py lib/shell_5x8.py lib/shell_4x6.py :/lib/
 
 # Upload assets
@@ -251,7 +270,7 @@ mpremote cp logo.jpg :
 
 Edit `tdeck_config.py` (on-device or before flashing):
 
-- `NODE_NAME` — default display name broadcast in announces (default: `"T-Deck"`). Can be changed at runtime from Setup.
+- `NODE_NAME` — default display name broadcast in announces (default: `"T-Deck-<4-hex-MAC>"`, or `"TDeckPro-<4-hex-MAC>"` on Pro). Can be changed at runtime from Setup.
 - `DEBUG` — `0` = silent, `1` = basic, `2` = verbose
 - `LORA_CONFIG` — mesh radio parameters (frequency, SF, BW, TX power, syncword) and listen-before-talk settings. Board wiring (pins, TCXO, DC-DC, battery sense) comes from the `tdeck_v1_sx1262` preset in `lora_boards.py`.
 - `TCP_CONFIG` — default TCP server address and port for WiFi mode
@@ -275,7 +294,7 @@ mpremote cp tdeck_node.py :/main.py
 
 ### Node List Screen
 
-The device starts on the node list screen with four tabs: **MSG** (LXMF chat peers), **NET** (browsable NomadNet nodes), **RNSH** (rnsh shell listeners) and **RRC** (chat-room hubs). Every tab lists only what you use: a conversation, a favourite, or something you opened. An announce from a stranger adds no row; it only counts toward the first row, `+ New chat` (`+ New node`, `+ New shell`, `+ New hub`), which reads `37 newly heard` (`37 heard since last look` on the Pro) and `99+` from 100. That count is the addresses of the tab's kind heard since you last opened Lookup there. Click it, or press Enter, to open Lookup. The first row scrolls away with the list; `m` opens Lookup from anywhere. Below it come the favourites in the order you starred them, then everything else, most recent first. Unread chats carry a count pill. A message from someone with no row gives them one just under the favourites, named from an announce if you ever heard one, else `? c0ffee42`. An announce from something that has a row updates its name, hops and age in place without moving it. A NomadNet instance announces both aspects, so it can have a row in both MSG and NET — chattable in MSG, browsable in NET.
+The device starts on the node list screen with four icon tabs: **MSG** (LXMF chat peers), **NET** (browsable NomadNet nodes), **RNSH** (rnsh shell listeners) and **RRC** (chat-room hubs). Every tab lists only what you use: a conversation, a favourite, or something you opened. An announce from a stranger adds no row; it only counts toward Lookup — on the v1, the first row `+ New chat` (`+ New node`, `+ New shell`, `+ New hub`) reading `37 newly heard`, and on the Pro, the floating bottom dock button `+ New · 37 heard` beside `Menu` (`99+` from 100). That count is the addresses of the tab's kind heard since you last opened Lookup there. Click/tap it, or press Enter (v1 first row) or `m`, to open Lookup. Below come the favourites in the order you starred them, then everything else, most recent first. Unread chats carry a count pill. A message from someone with no row gives them one just under the favourites, named from an announce if you ever heard one, else `? c0ffee42`. An announce from something that has a row updates its name, hops and age in place without moving it. A NomadNet instance announces both aspects, so it can have a row in both MSG and NET — chattable in MSG, browsable in NET.
 
 | Action | Input |
 |---|---|
@@ -292,7 +311,7 @@ The device starts on the node list screen with four tabs: **MSG** (LXMF chat pee
 | Lock the device | Hold trackball click (0.7 s), anywhere |
 | Unlock the device | Any trackball click |
 
-Favourites show a star and stay on top. There is a maximum of 5 favourites for each type (`peer`, `nomad`, `rrc` and `rnsh`). Only favourites survive a reboot; chats and messages are kept in RAM and never written to flash.
+Favourites stay pinned at the top (starred on v1, under a `PINNED` heading on Pro). There is a maximum of 5 favourites for each type (`peer`, `nomad`, `rrc` and `rnsh`). Chats and messages stay in RAM and are never written to internal flash, so by default only favourites survive a reboot; insert a FAT32 microSD card and enable **Save chats to SD** in Setup to persist chats and media across reboots.
 
 An empty tab shows the first row selected and three centred lines, for example `No chats yet.` / `Pick someone heard, or` / `wait for a message.`
 
@@ -320,9 +339,7 @@ Clicking a node on the NET tab opens its `/page/index.mu` over an encrypted Reti
 | Reload page (keeps scroll) | Press `r` |
 | Exit to node list | Esc |
 
-When the cursor is on a link the footer shows its position (`link 3/14`). The
-last few rendered pages are cached, so **Back is instant** instead of
-re-fetching over LoRa.
+When the cursor is on a link the v1 footer shows its position (`link 3/14`). On the Pro e-paper screen, links are marked with dotted underlines, the focused link renders as a tight inverted pill (with no full-row highlight), and the bottom dock shows `[ < Back ] [ ▲ Link ▼ / ▲ N/M ▼ ] [ ↻ Reload / Open ]`. The last few rendered pages are cached, so **Back is instant** instead of re-fetching over LoRa.
 
 v1 limitations: read-only (form fields render as placeholders), pages are capped at 16 KB, and nodes that require identification will time out.
 
@@ -426,13 +443,11 @@ An unconfirmed message is sent again and its route looked up again before it fai
 
 Highlighting a message with the trackball shows its timestamp in the bottom bar (once mesh time is synced).
 
-In Setup (on trackball devices), scrolling never changes values by accident: click (or press Enter) on an adjustable option (Volume, Sleep, Wake, Time zone, or LoRa BW/SF/CR/TX) to enter edit mode (`<value>`), roll to pick a value, click/Enter to accept or Backspace to cancel. Setup additionally offers a **keyboard backlight** toggle (persisted across boots). It requires keyboard MCU firmware from 2024-12-25 or newer — older shipped keyboards ignore the I2C command (flash [`T-Keyboard_Keyboard_ESP32C3_250620.bin`](https://github.com/Xinyuan-LilyGO/T-Deck/tree/master/firmware) via the internal 6-pin header to enable it); the keyboard-local Alt+B shortcut works regardless. shows the node's own LXMF address, and has a live **Radio / Mesh stats** page (RSSI/SNR, TX/RX counters, CRC errors, listen-before-talk stats, path/identity table sizes).
-
 ### Image Viewing
 
 When a peer sends an image — LXMF `FIELD_IMAGE` (MeshChat's image button, Sideband), or an image carried in `FIELD_FILE_ATTACHMENTS` (MeshChat's file attachment button), which is promoted to a viewable image — it appears as `[image NNk]` in magenta in the chat. Use the trackball to highlight the image line — the hint bar changes to `[click=view]`. Click to open a full-screen view, scaled to fit the panel with its aspect kept and never enlarged. When the photo's orientation differs from the panel's — a landscape photo on the Pro's portrait e-ink, a portrait one on the v1 — it is shown turned 90° so it uses the whole panel; turn the deck to look. `r` turns it back and forth; any other key returns to the chat. The bottom line of the viewer says so.
 
-JPEG and WebP are decoded on-device using the native `tjpgd_fast` (TJpgDec) and `webp_fast` modules with nearest-neighbor scaling. The decoder is chosen from the payload's magic bytes, never from the type string the sender declared — senders label images by MIME subtype, so the same JPEG arrives as `"jpeg"` from MeshChat and `"jpg"` from Sideband. Formats with no decoder on board (PNG, GIF) still show a marker naming the format, and the viewer says so instead of failing blankly. Up to 3 recent images are cached in RAM; older images appear dimmed with a strikethrough to indicate they've been evicted.
+JPEG and WebP are decoded on-device using the native `tjpgd_fast` (TJpgDec) and `webp_fast` modules with nearest-neighbor scaling. The decoder is chosen from the payload's magic bytes, never from the type string the sender declared — senders label images by MIME subtype, so the same JPEG arrives as `"jpeg"` from MeshChat and `"jpg"` from Sideband. Formats with no decoder on board (PNG, GIF) still show a marker naming the format, and the viewer says so instead of failing blankly. Up to 3 recent images are cached in RAM; older images appear dimmed with a strikethrough once evicted (unless **Save chats to SD** is enabled, in which case they reload lazily from the SD card when opened).
 
 On the T-Deck Pro the decoded image is Floyd-Steinberg dithered down to the e-ink panel's one bit per pixel, so photographs keep their tones as a grain of black and white dots rather than collapsing into silhouettes; the dither runs as a viper-compiled loop, so a full-screen image lands in well under a second before the panel's own refresh.
 
@@ -533,13 +548,11 @@ Getting usable audio from the T-Deck's ES7210 ADC for Codec2 encoding required s
 
 ### Setup
 
-Press `s` from the node list to open setup. Navigate with trackball, select with trackball click, go back with backspace.
+Press `s` from the node list (or open `Menu → Setup` on the Pro) to open setup. Navigate with the trackball (or touch/alt-keys on Pro), select with click/tap/Enter, and go back with Backspace. On trackball devices, scrolling never changes values by accident: click (or press Enter) on an adjustable option (Volume, Sleep, Wake, Time zone, or LoRa BW/SF/CR/TX) to enter edit mode (`<value>`), roll to pick a value, and click/Enter to accept or Backspace to cancel.
 
-The rows, in order: WiFi, Backbone, LoRa, LoRa cfg, Radio stats, Volume, Keyboard light, Touch feedback (Pro), Announce, Sleep, Wake, Time zone, Name, Addr, Id. The two transports come first, each as a switch followed by its settings; then the sound and feel toggles; then what the deck does on its own; then who you are.
+On the v1 the rows appear in one scrollable list: WiFi, Backbone, LoRa, LoRa cfg, Radio stats, Volume, Keyboard light, Announce, Sleep, Wake, Time zone, Save chats to SD (when a microSD card is inserted), Name, Addr, Id. On the Pro the same rows are grouped under three top category pills — **Radio** (WiFi, Backbone, LoRa, LoRa cfg, Radio stats), **Device** (Volume, Keyboard light, Touch feedback, Announce, Sleep, Wake, Time zone, Save chats to SD), and **ID** (Name, Addr, Id).
 
-**WiFi** — The backbone switch: WiFi on means the TCP backbone link is on. Off: click to scan for networks, select one, enter the password; the deck associates and dials the backbone (the saved host, else the built-in default) by itself, no form in between. The row then says how that goes: the network name alone when the link is up, `name, no server` when the station is up but the link is down (retried every minute while the screen is lit), `name, no network` when the access point has been lost, `connecting...` in between, `off` when the station is down. On (any state but off): click to switch the backbone off — link, station and LoRa back. That drops the session and clears every chat, so it takes a second click (the row says `Enter again to disconnect`); any other key cancels. On the Pro the confirming tap does the same. Only one interface (LoRa or TCP) carries traffic at a time.
-
-The header band's centre shows the same thing at a glance, in two fixed slots. Left, what carries the traffic: the antenna with `snr N` while LoRa does, the WiFi fan while the backbone link is up. Right, only while WiFi is on but the link is not there (dialing, no server, no network): the fan with a `!` badge, the backbone you asked for is not there yet, and the Setup row says why. A live link that lost its server shows the badged fan alone for up to 30 s, until the deck drops it and LoRa carries again. Nothing moves between states; on the v1 the badge is dim.
+**WiFi** — The backbone switch: WiFi on means the TCP backbone link is on. Off: click to scan for networks, select one, enter the password; the deck associates and dials the backbone (the saved host, else the built-in default) by itself, no form in between. The row then says how that goes: the network name alone when the link is up, `name, no server` when the station is up but the link is down (retried every minute while the screen is lit), `name, no network` when the access point has been lost, `connecting...` in between, `off` when the station is down. On (any state but off): click to switch the backbone off — link, station and LoRa back. Because that drops the active backbone link and forgets its routes, it takes a second click (the row says `Enter again to disconnect`); any other key cancels. On the Pro the confirming tap does the same. Only one interface (LoRa or TCP) carries traffic at a time; your rows, chats, unread counts and cached media are kept across the switch (see [Status Bar](#status-bar) for the header icons).
 
 **Backbone** — The server host and access code, as a page: a **Server** group with the **Host** and **Port** rows (pre-filled with the saved link or the default from `tdeck_config.py`), an optional **Access code** group for a server that requires one (see [Interface access codes](#interface-access-codes-ifac)), and **Apply**. Click a text row to type its value; Enter on an empty line clears a code field and keeps the host and the port (a port that is not a number is kept too). Apply saves what was typed; with the backbone up it re-dials the link with the new values, otherwise the values are used at the next WiFi connect.
 
@@ -547,7 +560,13 @@ The header band's centre shows the same thing at a glance, in two fixed slots. L
 
 **LoRa cfg** — The radio parameters (frequency, bandwidth, spreading factor, coding rate, TX power), which must match every peer on the mesh, plus the mesh's optional **Access code** (network name and passphrase). *Apply & Save* retunes and re-keys the live radio without a restart; the row itself reports *Applied & saved* or *Apply FAILED*.
 
-**Volume** — Trackball left/right adjusts the level (with a confirmation blip); Enter cycles it.
+**Radio stats** — Live radio and mesh diagnostics: RSSI/SNR, TX/RX counters, CRC errors, listen-before-talk stats, sleep wake counters, uptime, announces sent, battery percentage, and path/identity table sizes.
+
+**Volume** — Adjusts the speaker level (with a confirmation blip); Enter cycles it.
+
+**Keyboard light** — Toggle the keyboard backlight (persisted across boots). On T-Deck v1 this requires keyboard MCU firmware from 2024-12-25 or newer — older shipped keyboards ignore the I2C command (flash [`T-Keyboard_Keyboard_ESP32C3_250620.bin`](https://github.com/Xinyuan-LilyGO/T-Deck/tree/master/firmware) via the internal 6-pin header to enable it); the keyboard-local `Alt+B` shortcut works regardless.
+
+**Touch feedback** (Pro) — Toggle haptic vibration on accepted touches (uses the DRV2605 motor, or blinks the keyboard light if absent).
 
 **Announce** — Toggle periodic auto-announce (every 90 s) on/off. Default is manual (`a`) to conserve airtime.
 
@@ -567,7 +586,7 @@ On the v1 the labels of the Setup rows are dim and the values bright (the value 
 
 Connecting to WiFi or a TCP server no longer freezes the UI — the screen shows `Connecting...` while the work runs in the background, then reports the result.
 
-All settings (WiFi credentials, backbone host/port and access code, LoRa radio parameters and access code, node name, volume, keyboard backlight, auto-announce, sleep timeout) are saved to `/rns/settings.json` and restored on boot. If WiFi was on when the device was last used, it reconnects on startup and dials the backbone. (Before this, WiFi and TCP were two switches; a deck that had WiFi saved on comes up on the backbone after the update, on the saved host or else the built-in default.)
+All settings (WiFi credentials, backbone host/port and access code, LoRa radio parameters and access code, node name, volume, keyboard backlight, touch haptics, auto-announce, sleep timeout, wake policy, time zone, and SD chat persistence) are saved to `/rns/settings.json` and restored on boot. If WiFi was on when the device was last used, it reconnects on startup and dials the backbone.
 
 ### Power
 
@@ -591,7 +610,7 @@ Holding the trackball click for 0.7 s locks the device from any screen: the scre
 
 ### Status Bar
 
-The top bar has the battery voltage on the left (or `USB` on external power: the v1 senses its supply rail above 4.3 V, the Pro reads the charger's power-present bit, since its fuel gauge reports the cell, which stops near 4.2 V while charging) and the clock on the right (`--:--` until the time has synced). Next to the clock sit the WiFi icon and the LoRa antenna, WiFi nearest when both show. A plain WiFi icon means the backbone link is carrying traffic, and the antenna steps aside. With a `!` on it the backbone is wanted but not carrying: it is still connecting or out of reach while LoRa carries on beside it, or, with no antenna, a live link lost its server and nothing carries traffic until it reconnects. The antenna adds `snr N` once a packet has been received. A `>>>` shows for 2 s after an announce. While sending, encoding, decoding or playing audio, or receiving a large message (`RX 3/12`), that status is centred on the bar, and so is `FAIL` when the radio is offline with nothing carrying traffic; the `snr` number gives way to either, and `>>>` to a status. The node name is not shown here: it is in Setup and on the splash screen. A neon frame borders the body on every screen for a consistent look.
+The top bar has the battery voltage on the left (or `USB` on external power: the v1 senses its supply rail above 4.3 V, the Pro reads the charger's power-present bit, since its fuel gauge reports the cell, which stops near 4.2 V while charging) and the clock on the right (`--:--` until the time has synced). Next to the clock sit the WiFi icon and the LoRa antenna, WiFi nearest when both show. A plain WiFi icon means the backbone link is carrying traffic, and the antenna steps aside. With a `!` on it the backbone is wanted but not carrying: it is still connecting or out of reach while LoRa carries on beside it, or, with no antenna, a live link lost its server and nothing carries traffic until it reconnects. The antenna adds `snr N` once a packet has been received. A `>>>` shows for 2 s after an announce. While sending, encoding, decoding or playing audio, or receiving a large message (`RX 3/12`), that status is centred on the bar, and so is `FAIL` when the radio is offline with nothing carrying traffic; the `snr` number gives way to either, and `>>>` to a status. The node name is not shown here: it is in Setup and on the splash screen. On the v1 a neon frame borders the body on every screen; on the Pro the layout is borderless e-paper.
 
 The **Radio / Mesh** stats page (Setup → Radio stats) additionally reports uptime, total announces sent this session, and battery percentage, and scrolls when the stats exceed one screen.
 
@@ -682,33 +701,43 @@ vfs is 1 MiB (`tools/board_tdeck/partitions-tdeck-8MiB.csv`) — flashing this
 layout over an older one moves the filesystem (full reflash + restore;
 back up `/rns/identity` first).
 
-## Pin Map
+## Pin Map (T-Deck v1)
 
 | Function | Pin(s) |
 |---|---|
 | SPI SCK/MOSI | 40, 41 |
 | Display CS/DC/BL | 12, 11, 42 |
 | LoRa CS/RST/BUSY/DIO1/MISO | 9, 17, 13, 45, 38 |
+| MicroSD CS | 39 |
 | Keyboard SCL/SDA/PWR | 8, 18, 10 |
 | Trackball U/D/L/R/Click | 3, 15, 1, 2, 0 |
 | Speaker BCK/WS/DOUT | 7, 5, 6 |
 | Mic SCK/LRCK/DIN/MCLK | 47, 21, 14, 48 |
 | Battery ADC | 4 |
 
+T-Deck Pro pins (and V1.0 / V1.1 / MAX revision differences) are defined in `tdeck_pro_config.py` and `tdeck_pro_rev.py`.
+
 ## Architecture
 
 ```
-main.py             App entry (tdeck_node.py renamed) — on filesystem, user-editable
-tdeck_config.py     Pin definitions, radio parameters — on filesystem, user-editable
+main.py             App entry (tdeck_node.py frozen as main.py)          [frozen in ROM]
+tdeck_config.py     v1 pin definitions & radio params (Pro: tdeck_pro_config.py) — on filesystem, user-editable
+board.py            Board abstraction (board_tdeck_v1.py / board_tdeck_pro.py)   [frozen in ROM]
 ui.py               Async GUI: tabbed node list, chat, browser, settings [frozen in ROM]
+ui_pro.py           T-Deck Pro native 1-bit e-paper renderer + touch_ui  [frozen in ROM, Pro]
+chat_store.py       Optional microSD chat & media persistence            [frozen in ROM]
+power.py            CPU light sleep, idle clock scaling, USB host check  [frozen in ROM]
 micron.py           Micron (.mu) markup renderer -> styled span rows     [frozen in ROM]
 nomad_browser.py    NomadNet browser: node discovery, page fetch, links  [frozen in ROM]
-sound.py            I2S audio: notification tones, mic capture, playback [frozen in ROM]
-es7210.py           ES7210 ADC microphone driver (I2C register config)   [frozen in ROM]
+rnsh_client.py      rnsh remote shell client + rnsh_proto.py, terminal.py[frozen in ROM]
+rrc_client.py       RRC multi-user chat + rrc_proto.py, rrc_cbor.py, rrc_ui.py [frozen in ROM]
+sound.py            I2S/PDM audio: tones, mic capture, Codec2 playback   [frozen in ROM]
+es7210.py           ES7210 ADC microphone driver (v1 I2C config)         [frozen in ROM]
+dtmf.py / qr.py     Address transfer by DTMF sound / lxma:// QR code     [frozen in ROM]
 lib/spleen_8x16.py  8x16 system font, CP437 + Cyrillic (CP866 slots)     [frozen in ROM]
-lib/spleen_6x12.py  6x12 shell font (53x16) + shell_6x10/5x8/4x6 grids    [frozen in ROM]
+lib/spleen_6x12.py  6x12 shell font (53x16) + shell_6x10/5x8/4x6 grids   [frozen in ROM]
 vendor/uP-reticulum µReticulum stack submodule (urns/, boards, tests)    [frozen in ROM]
-st7789              Russ Hughes C display driver (DMA-accelerated)       [compiled in firmware]
+st7789 + codecs     Russ Hughes display driver + crypto/audio/image C modules [compiled in firmware]
 ```
 
 ### NomadNet Browser Data Flow
@@ -751,7 +780,7 @@ The custom firmware embeds the [Russ Hughes st7789_mpy](https://github.com/russh
 
 - **Explicit `init()` required.** Unlike the pure Python driver which initializes in `__init__`, the C driver's constructor does not send the ST7789 init sequence. `tft.init()` must be called after constructing the `ST7789` object. Without this, the display stays blank (backlight on, no pixel data).
 - **Fallback mechanism.** `tdeck_node.py` tries `import st7789` (C driver) first, falling back to `import st7789py as st7789` (pure Python). A `_st7789_c` flag tracks which driver loaded so `init()` is only called for the C driver.
-- **API compatibility.** The C driver's `text()`, `fill()`, `fill_rect()`, and `blit_buffer()` have identical signatures to the pure Python driver. The `vga2_8x16_cp866` bitmap font works with both.
+- **API compatibility.** The C driver's `text()`, `fill()`, `fill_rect()`, and `blit_buffer()` have identical signatures to the pure Python driver. The `spleen_8x16` (and legacy `vga2_8x16_cp866`) bitmap fonts work with both.
 - **GIL behavior.** The C driver holds the Python GIL during SPI transfers (all SPI operations happen in C code). The pure Python driver released the GIL on each `spi.write()` call. This affects concurrent I2S mic recording — see below.
 
 ### I2S Mic Buffer and GIL Contention
@@ -777,11 +806,11 @@ The same 40×12 screen is **1.8× faster** through the compositor, so the rest o
 
 ### Interface Switching
 
-Only one network interface is active at a time. Switching from LoRa to TCP stops the LoRa radio and deregisters it from Transport. Switching back closes the TCP socket, disconnects WiFi, and re-initializes LoRa. The peer list and chat history are cleared on each switch since peers from one interface won't be reachable on the other.
+Only one network interface is active at a time. Switching from LoRa to TCP stops the LoRa radio and deregisters it from Transport. Switching back closes the TCP socket, disconnects WiFi, and re-initializes LoRa. Routes and heard counts are forgotten on each switch, while your peer/node rows, chat history, unread counts, and cached media are kept.
 
 ### Settings Persistence
 
-Settings are stored as JSON in `/rns/settings.json` on the device flash. Saved fields: `wifi_ssid`, `wifi_pass`, `wifi_enabled` (the one switch: WiFi on = backbone on), `tcp_host`, `tcp_port`, `tcp_netname`, `tcp_passphrase`, `tcp_ifac_size` (bytes), `node_name`, and `lora` (the radio parameters plus `networkname` / `passphrase` when a mesh access code is set). On boot, WiFi is restored if it was on in the previous session, and the backbone is dialed with it.
+Settings are stored as JSON in `/rns/settings.json` on the device flash. Saved fields: `wifi_ssid`, `wifi_pass`, `wifi_enabled` (the one switch: WiFi on = backbone on), `tcp_host`, `tcp_port`, `tcp_netname`, `tcp_passphrase`, `tcp_ifac_size` (bytes), `node_name`, `lora` (the radio parameters plus `networkname` / `passphrase` when a mesh access code is set), `volume`, `kbd_backlight`, `haptics` (Pro), `auto_announce`, `screen_timeout_ms`, `wake_mode`, `tz_min`, and `save_chats_sd`. On boot, WiFi is restored if it was on in the previous session, and the backbone is dialed with it.
 
 Additionally, the favorites are stored in similar way, just in separate and individual files(`/rns/peers.json`, `/rns/nodes.json`, `/rns/hubs.json` and `/rns/shells.json`). On boot, the favorites are automatically loaded from files.
 
@@ -889,8 +918,8 @@ The script:
 4. Fetches all required submodules (berkeley-db, micropython-lib, tinyusb, micro-ecc, bt/lib_esp32c3_family)
 5. Builds MicroPython for `ESP32_GENERIC_S3` with `SPIRAM_OCT` variant and st7789 as `USER_C_MODULE`
 6. Freezes Python modules via `tdeck_manifest.py`
-7. Builds the VFS image (`vfs.bin`) via `tools/build_vfs.py` — `main.py`, `tdeck_config.py` and `logo.jpg`, nothing else
-8. Merges bootloader + partition table + app + VFS into a single `tdeck_firmware.bin` using `esptool merge_bin`
+7. Builds the VFS image (`vfs.bin`) via `tools/build_vfs.py` — `tdeck_config.py` and `logo.jpg` on v1, or `tdeck_pro_config.py` on Pro (`main.py` is frozen in ROM)
+8. Merges bootloader + partition table + app + VFS into a single `tdeck_firmware.bin` (or `tdeck_pro_firmware.bin`) using `esptool merge_bin`
 
 The filesystem is **littlefs2**, not FAT, despite the partition table's `fat` subtype column: MicroPython's `inisetup.setup()` formats a partition labelled `vfs` as littlefs2 and only reaches for `VfsFat` on the label `ffat`. Shipping littlefs2 means a flashed device and one that formatted its own filesystem are identical; `_boot.py` autodetects on mount either way. `build_vfs.py` reads its geometry straight from the partition table, since that table has already moved once.
 
@@ -900,12 +929,12 @@ The filesystem is **littlefs2**, not FAT, despite the partition table's `fat` su
 |---|---|---|
 | `0x000000` | Bootloader | 19 KB |
 | `0x008000` | Partition table | 3 KB |
-| `0x010000` | MicroPython app (frozen modules + st7789 and codec/crypto C modules) | ~2.0 MB (3 MB partition) |
-| `0x300000` | littlefs2 VFS (main.py, tdeck_config.py, logo.jpg) | 1 MB |
+| `0x010000` | MicroPython app (frozen modules + st7789 and codec/crypto/power C modules) | ~1.9–2.0 MB (3 MB partition) |
+| `0x300000` | littlefs2 VFS (`tdeck_config.py` + `logo.jpg` on v1; `tdeck_pro_config.py` on Pro) | 1 MB |
 
 Total image: 4 MB (matches the partition layout; the flash chip is physically 16 MB).
 
-The factory partition grew 2 MB → 3 MB when the five natmods became built-in C modules. The VFS went the other way, 5 MB → 1 MB: nothing is persisted except the three app files and `/rns`, whose only growing member is `known_destinations.json` (~210 KB at the 768-entry cap) — a running device measures 128 KB used. Received photos and voice messages are deliberately never written to flash, so they do not enter this budget. The smaller table leaves 4 MB more for the other firmware an M5Launcher user has installed, and halves the download. Moving that table again relocates the filesystem: a full reflash and FS repopulation, so back up `/rns/identity` first.
+The factory partition grew 2 MB → 3 MB when the five natmods became built-in C modules. The VFS went the other way, 5 MB → 1 MB: nothing is persisted on internal flash except the board config (plus `logo.jpg` on v1) and `/rns`, whose only growing member is `known_destinations.json` (~210 KB at the 768-entry cap) — a running device measures ~128 KB used. Chats and received media are never written to internal flash (when **Save chats to SD** is enabled, they are stored on `/sd/tdeck_chats/` instead). The smaller table leaves 4 MB more for the other firmware an M5Launcher user has installed, and halves the download. Moving that table again relocates the filesystem: a full reflash and FS repopulation, so back up `/rns/identity` first.
 
 ### Frozen Module Manifest (`tdeck_manifest.py`)
 
@@ -913,53 +942,57 @@ Modules frozen into the firmware ROM (not editable without rebuild):
 
 | Module | Purpose |
 |---|---|
-| `ui.py` | GUI state machine, cached drawing, browser page view, image viewer |
-| `micron.py` | Micron markup renderer for the NomadNet browser |
-| `nomad_browser.py` | NomadNet node discovery + page fetch controller |
-| `sound.py` | I2S audio, mic capture, PCM playback |
-| `es7210.py` | ES7210 ADC microphone I2C driver |
-| `lora_boards.py` | LoRa board pinout presets (incl. `tdeck_v1_sx1262`) |
-| `adc_reader.py` | Board-declared battery/ADC voltage reader |
-| `spleen_8x16.py` | 8x16 system font — Spleen, CP437 base + Cyrillic (CP866 slots) |
-| `spleen_6x12.py`, `shell_6x10.py`, `shell_5x8.py`, `shell_4x6.py` | Shell terminal grids — 53x16 / 53x19 / 64x24 / 80x32 |
-| `vga2_8x16_cp866.py` | Previous VGA system font — kept as the one-line revert |
-| `urns/` | Full µReticulum stack — transport, LXMF, crypto, all interfaces |
+| `main.py` (`tdeck_node.py`) | App entry point — hardware init, Reticulum/LXMF setup, async event loop |
+| `splash_logo.py` | Generated 1-bit boot splash bitmap from `splash_logo.pbm` |
+| `board.py`, `board_id.py`, `board_tdeck_v1.py` / `board_tdeck_pro.py` | Board abstraction & hardware init (`tdeck_pro_rev.py`, `board_geometry.py`, e-ink/touch/keyboard/haptics/fuel-gauge drivers on Pro) |
+| `ui.py` (+ `ui_pro.py`, `touch_ui.py`, `touch_gestures.py` on Pro) | GUI state machine, cached drawing, browser page view, image viewer, Pro e-paper UI & touch |
+| `chat_store.py`, `sdcard.py` | Optional microSD chat/media persistence and FAT32 SD card driver |
+| `power.py`, `supervise.py` | ESP32 light sleep, idle clock scaling, task watchdog |
+| `micron.py`, `nomad_browser.py` | Micron markup renderer and NomadNet browser controller |
+| `rnsh_proto.py`, `rnsh_client.py`, `terminal.py` | Remote shell wire protocol, session controller, scrolling terminal |
+| `rrc_cbor.py`, `rrc_proto.py`, `rrc_client.py`, `rrc_ui.py` | RRC multi-user chat room stack and UI |
+| `sound.py`, `es7210.py`, `dtmf.py`, `qr.py` | I2S/PDM audio, ES7210 mic driver, DTMF address transfer, QR encoder |
+| `lora_boards.py`, `adc_reader.py` | LoRa board pinout presets & battery ADC reader (from submodule) |
+| `spleen_8x16.py`, `vga2_8x16_cp866.py` | 8×16 system font (Spleen CP437+CP866) + legacy VGA fallback |
+| `spleen_6x12.py`, `shell_6x10.py`, `shell_5x8.py`, `shell_4x6.py` | Shell terminal grids — 53×16 / 53×19 / 64×24 / 80×32 |
+| `lora/` | Vendored micropython-lib SX1262 LoRa radio driver |
+| `urns/` | Full µReticulum stack — transport, LXMF, Reticulum 1.6 stamps, crypto, interfaces |
 
-Intentionally **not frozen** (on filesystem, user-editable):
+Frozen as a **fallback** and also shipped on the filesystem (filesystem copy shadows ROM, so it stays user-editable):
 
 | File | Purpose |
 |---|---|
-| `main.py` | App entry point (tdeck_node.py renamed) — hardware init, callbacks, event loop |
-| `tdeck_config.py` | Pin definitions, radio parameters, TCP config, node name |
+| `tdeck_config.py` (v1) / `tdeck_pro_config.py` (Pro) | Pin definitions, radio defaults, TCP config, node name, Pro hardware flags |
 
 ### VFS Filesystem Contents
 
-Files on the FAT filesystem partition (editable via mpremote):
+Files on the littlefs2 filesystem partition (editable via `mpremote`):
 
-| File | Purpose |
-|---|---|
-| `main.py` | App entry — `tdeck_node.py` renamed for auto-start |
-| `tdeck_config.py` | User-editable hardware and radio config |
-| `logo.jpg` | Splash screen image |
+| File | Board | Purpose |
+|---|---|---|
+| `tdeck_config.py` | T-Deck v1 / Plus | User-editable hardware and radio config |
+| `logo.jpg` | T-Deck v1 / Plus | Colour splash screen image |
+| `tdeck_pro_config.py` | T-Deck Pro | User-editable Pro hardware and radio config |
 
-That is the whole filesystem. Everything else is in the app image: the five codec/crypto modules became built-in C modules with the 3MiB-factory rebuild, and every pure-Python import — including the third-party SX1262 driver — is frozen in ROM.
+That is the whole filesystem. Everything else is in the app image: `main.py` is frozen in ROM so app-only updates stay in sync with frozen modules, the codec/crypto/power/PDM modules are built-in C modules, and every pure-Python import — including the third-party SX1262 driver — is frozen in ROM.
 
 **Adding an import means editing `tools/tdeck_manifest.py`.** Nothing on the VFS shadows a missing module any more, so a module that is neither frozen nor built in gives a device that boots and then fails at first use — which is exactly how the LoRa driver went missing once. The `lora` / `lora-sx126x` / `lora-sync` packages used to arrive via `mip install` and live in `/lib/lora`; they are now vendored in `lib/lora` and frozen with the rest (see `lib/lora/UPSTREAM.md`).
 
 ### Build Options
 
 ```bash
-bash build_firmware.sh              # Full build with frozen modules + VFS
+bash build_firmware.sh              # T-Deck v1 / Plus full build (frozen modules + VFS)
+bash build_firmware.sh --pro        # T-Deck Pro full build (quad PSRAM, e-ink, touch + VFS)
 bash build_firmware.sh --no-freeze  # st7789 C driver only, no frozen modules
 ```
 
 ### Why Not Freeze Natmods?
 
-MicroPython's freeze system compiles `.py` files to bytecode and embeds them in ROM. Natmod `.mpy` files contain **native Xtensa machine code** (compiled C), not bytecode — they are loaded by the dynamic linker at runtime and cannot be frozen. They must remain on the FAT filesystem.
+MicroPython's freeze system compiles `.py` files to bytecode and embeds them in ROM. Natmod `.mpy` files contain **native Xtensa machine code** (compiled C), not bytecode — they are loaded by the dynamic linker at runtime and cannot be frozen. That is why the custom firmware compiles them as **built-in user C modules** (`tools/c_modules/`), leaving the `.mpy` natmods in `lib/` only for Option C (manual setup on stock MicroPython).
 
-### Natmod IRAM and Soft Reboots
+### Natmod IRAM and Soft Reboots (Option C / stock MicroPython)
 
-Natmod machine code is loaded into **IRAM** (`heap_caps` EXEC allocations) — a small executable pool separate from the 8 MB PSRAM heap. A **soft reboot** (Ctrl-D, Thonny Stop/Restart) resets the Python heap but never frees those IRAM blocks, so each soft-rebooted session leaks ~100 KB of the pool.
+When loading `.mpy` natmods on stock MicroPython (not applicable to the pre-built firmware, which compiles them as built-in C modules), natmod machine code is loaded into **IRAM** (`heap_caps` EXEC allocations) — a small executable pool separate from the 8 MB PSRAM heap. A **soft reboot** (Ctrl-D, Thonny Stop/Restart) resets the Python heap but never frees those IRAM blocks, so each soft-rebooted session leaks ~100 KB of the pool.
 
 `main.py` handles this two ways:
 
@@ -974,28 +1007,36 @@ A power cycle or reset button always starts with a full pool.
 
 | File | Location | Description |
 |---|---|---|
-| `tdeck_node.py` | Filesystem (as `main.py`) | Main app — hardware init, Reticulum/LXMF setup, async event loop |
-| `tdeck_config.py` | Filesystem | All pin definitions, radio config, and TCP config |
-| `ui.py` | Frozen in ROM | GUI state machine with cached drawing, tabbed node list, browser page view, image viewer |
-| `micron.py` | Frozen in ROM | Micron (`.mu`) renderer — headings, colors, links, wrap to styled 40-col rows |
+| `tdeck_node.py` | Frozen in ROM (as `main.py`) | Main app — hardware init, Reticulum/LXMF setup, async event loop |
+| `tdeck_config.py` | Filesystem (+ frozen fallback) | T-Deck v1 pin definitions, radio config, and TCP config |
+| `tdeck_pro_config.py` | Filesystem (+ frozen fallback, Pro) | T-Deck Pro pin definitions, revision/audio auto-detect flags, radio & TCP config |
+| `board.py`, `board_id.py`, `board_tdeck_v1.py`, `board_tdeck_pro.py`, `tdeck_pro_rev.py`, `board_geometry_tdeck_pro.py` | Frozen in ROM | Board abstraction layer, Pro revision detection, and panel geometry |
+| `ui.py` | Frozen in ROM | GUI state machine with cached drawing, tabbed node list, chat, browser, image viewer |
+| `ui_pro.py`, `touch_ui.py`, `touch_gestures.py` | Frozen in ROM (Pro) | Dedicated 1-bit e-paper renderer, touch hit-testing, sheets, and drag/swipe gestures |
+| `chat_store.py`, `lib/sdcard.py` | Frozen in ROM | Optional microSD chat/media persistence and FAT32 SD card driver |
+| `power.py`, `supervise.py` | Frozen in ROM | CPU light sleep, idle clock scaling, USB host detection, and task watchdog |
+| `micron.py` | Frozen in ROM | Micron (`.mu`) renderer — headings, colors, links, wrap to styled rows |
 | `nomad_browser.py` | Frozen in ROM | NomadNet browser controller — announce capture, link/fetch state machine, history |
 | `rnsh_client.py` | Frozen in ROM | rnsh session controller — listener discovery, handshake state machine, stdin/stdout pump |
 | `rnsh_proto.py` | Frozen in ROM | rnsh wire messages (7 Channel message classes, protocol v1) |
+| `rrc_client.py`, `rrc_proto.py`, `rrc_cbor.py`, `rrc_ui.py` | Frozen in ROM | RRC multi-user chat room client, CBOR wire protocol, and hub/room UI |
 | `terminal.py` | Frozen in ROM | Scrolling text-log terminal — CR/LF/BS/TAB, ANSI-strip, incremental UTF-8, scrollback |
-| `sound.py` | Frozen in ROM | I2S audio: tones, mic capture (ES7210 stride extraction), PCM playback |
-| `es7210.py` | Frozen in ROM | ES7210 ADC mic driver — I2C register config, gain, slave mode |
+| `sound.py` | Frozen in ROM | I2S/PDM audio: tones, mic capture (ES7210 / PDM), Codec2 playback |
+| `es7210.py` | Frozen in ROM | ES7210 ADC mic driver — I2C register config, gain, slave mode (v1) |
 | `qr.py` | Frozen in ROM | QR encoder for the Setup → Addr contact code — one symbol only (version 8, level L, byte mode), pure Python |
 | `dtmf.py` | Frozen in ROM | DTMF receiver for addresses played by `tools/dtmf_send.py` — viper Goertzel, digit voting, CRC-16 |
-| `lib/st7789py.py` | Filesystem (`/lib`, as `.mpy`) | Pure Python ST7789 driver (fallback if C driver unavailable) |
+| `splash_logo.pbm` | Frozen in ROM (as `splash_logo.py`) | 1-bit boot splash logo embedded into both v1 and Pro firmware |
+| `lib/eink_gdeq031t10.py`, `eink_shim.py`, `tca8418.py`, `cst328.py`, `drv2605.py`, `bq27220.py` | Frozen in ROM (Pro) | T-Deck Pro e-ink panel, 1-bit shim, keyboard, capacitive touch, haptics, and fuel-gauge drivers |
+| `lib/st7789py.py` | Option C only (`/lib`, as `.mpy`) | Pure Python ST7789 driver (fallback if C driver unavailable) |
 | `lib/spleen_8x16.py` | Frozen in ROM | **System font** (8x16, 40 columns) — Spleen, BSD-2, in the CP437+CP866 slot layout; generated by `tools/gen_shell_font.py` |
 | `lib/spleen_6x12.py` | Frozen in ROM | Shell font (6x12 → 53×16), default for the rnsh screen |
 | `lib/shell_6x10.py`, `shell_5x8.py`, `shell_4x6.py` | Frozen in ROM | Denser shell grids (53×19 / 64×24 / 80×32) — X11 misc-fixed, public domain |
 | `lib/shell_6x12.py` | Repo only | misc-fixed 6x12 — the `--fallback` source when regenerating `spleen_6x12` |
 | `lib/vga2_8x16_cp866.py` | Frozen in ROM | Previous system font (VGA ROM + Cyrillic) — kept as the one-line revert and as `gen_shell_font.py`'s fallback source |
 | `lib/vga2_8x16.py` | Repo only | Original CP437 font — kept as `gen_cp866_font.py`'s base input |
-| `tests/` | Repo only | Host-side (CPython) suites for `micron.py`, the `ui.py` browser/tab logic, and the shell row compositor (with a `framebuf` shim) |
+| `tests/` | Repo only | Host-side (CPython) test suite covering UI (v1 & Pro), touch, NomadNet, RNSH, RRC, SD chat store, power, IFAC, stamps, DTMF, QR, image viewer, and drivers |
 | `vendor/uP-reticulum/` | Git submodule | The full µReticulum stack (urns/), board presets, adc_reader, and host test suite — [uP-reticulum](https://github.com/varna9000/micropython-reticulum). All former T-Deck patches are upstreamed; see `TDECK-PATCHES.md` for the update procedure |
-| `lora_boards.py` (submodule) | Frozen in ROM | Board pinout presets (incl. `tdeck_v1_sx1262`) |
+| `lora_boards.py` (submodule) | Frozen in ROM | Board pinout presets (`tdeck_v1_sx1262`, `tdeck_pro_sx1262`) |
 | `adc_reader.py` (submodule) | Frozen in ROM | Battery voltage via board-declared ADC pin + divider |
 
 ### Native Modules
