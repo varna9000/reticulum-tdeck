@@ -20,12 +20,15 @@ Text displays in English as well as Bulgarian, Russian, Ukrainian and Belarusian
 
 
 <p>
-<img src="images/splash.jpeg" width="49%" alt="Splash screen"/>
-<img src="images/lxmf-list.jpeg" width="49%" alt="Messenger — LXMF peer list with MSG / NET / RNSH tabs"/>
+<img src="images/pro-peer-list.jpeg" width="32%" alt="T-Deck Pro — e-paper LXMF peer list with icon tabs and pinned contacts"/>
+<img src="images/pro-chat.jpeg" width="32%" alt="T-Deck Pro — private chat with text messages, voice clips and delivery receipts"/>
+<img src="images/pro-setup.jpeg" width="32%" alt="T-Deck Pro — Setup screen with Radio, Device and ID tabs"/>
 </p>
 <p>
-<img src="images/nomadnet-reader.jpeg" width="49%" alt="NomadNet browser rendering a node page with block-glyph banner art"/>
-<img src="images/rnsh-client.jpeg" width="49%" alt="rnsh shell session to a Raspberry Pi over LoRa"/>
+<img src="images/pro-image-viewer.jpeg" width="24%" alt="T-Deck Pro — dithered photo viewer on e-paper"/>
+<img src="images/v1-peer-list.jpeg" width="24%" alt="T-Deck v1 — colour TFT peer list with MSG, NomadNet, RNSH and RRC tabs"/>
+<img src="images/v1-lora-setup.jpeg" width="24%" alt="T-Deck v1 — LoRa radio settings screen"/>
+<img src="images/tdeck-family.jpeg" width="24%" alt="T-Deck v1 and T-Deck Pro chatting over LoRa alongside a LilyGO T-Watch repeater"/>
 </p>
 
 ## Releases now ship through M5Launcher
