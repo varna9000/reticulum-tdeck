@@ -2517,6 +2517,69 @@ async def _start_power():
     p.net_busy = _net_busy
     await power.loop(p)
 
+# --- Load saved chats from the SD card at boot ---
+
+_SAVED_STATUS = {"sending": 0, "sent": 5, "delivered": 2, "failed": 3, "received": 0}
+
+
+def _parse_time(s):
+    """'2026-12-14 10:32:05Z' -> epoch seconds; 0 for 'clock not set' lines."""
+    try:
+        return time.mktime((int(s[0:4]), int(s[5:7]), int(s[8:10]),
+                            int(s[11:13]), int(s[14:16]), int(s[17:19]), 0, 0))
+    except Exception:
+        return 0
+
+
+def _hydrate_from_sd():
+    """Rebuild the peer list and chat history from /sd/chat/*.log. Keeps the
+    last MAX_HISTORY messages per peer and the 60 most recently active peers.
+    Returns the number of chats loaded."""
+    if storage.mount_state != 1:
+        return 0
+    import os, json
+    from ui import MAX_HISTORY
+    d = "/sd/chat"
+    try:
+        files = [f for f in os.listdir(d) if f.endswith(".log")]
+    except OSError:
+        return 0
+    peers = {}
+    for fn in files:
+        try:
+            with open(d + "/" + fn) as f:
+                for line in f:
+                    try:
+                        r = json.loads(line)
+                        key = bytes.fromhex(r["peer_id"])
+                        mine = r["direction"] == "sent"
+                        ts = _parse_time(r.get("time", ""))
+                        entry = (mine, r["text"], ts, _SAVED_STATUS.get(r.get("status"), 0))
+                    except Exception:
+                        continue                  # torn or foreign line: skip it
+                    p = peers.get(key)
+                    if p is None:
+                        p = peers[key] = {"name": None, "last": 0, "tail": []}
+                    nm = r.get("peer_name")
+                    if nm and nm != "unknown":
+                        p["name"] = nm
+                    p["last"] = ts
+                    p["tail"].append(entry)
+                    if len(p["tail"]) > MAX_HISTORY:
+                        p["tail"].pop(0)
+        except Exception as e:
+            if DEBUG >= 1:
+                print("[SD] hydrate error in", fn, e)
+        gc.collect()
+    # Oldest activity first: each add_peer lands at the top, so the most
+    # recent chat ends up first in the list.
+    order = sorted(peers.items(), key=lambda kv: kv[1]["last"])[-60:]
+    for key, p in order:
+        gui.add_peer(key, p["name"], seen=p["last"])
+        gui.hydrate_chat(key, p["tail"])
+    gui._cursor_home()
+    return len(order)
+
 
 def main():
     import uasyncio as asyncio
@@ -2531,6 +2594,12 @@ def main():
 
     _auto_connect_wifi()
     gui.load_favorites()
+    try:
+        n = _hydrate_from_sd()
+        if DEBUG >= 1:
+            print("[SD] hydrated", n, "chats")
+    except Exception as e:
+        print("[SD] hydrate failed:", e)
     _retain_favourites()
     gui.on_favorite = _retain
 
