@@ -143,14 +143,14 @@ class StorageManager:
 
             import time
             raw = None
-            for attempt in range(4):
+            for attempt in range(2):
                 acquire()
                 try:
                     raw = sdcard.SDCard(_PinnedSPI(spi, pins), cs, baudrate=_SD_BAUD)
                     break
                 except OSError as e:
                     print("[STORAGE] init attempt", attempt + 1, "failed:", e)
-                    if attempt == 3:
+                    if attempt == 1:
                         raise
                     time.sleep_ms(300)
                 finally:
