@@ -1,10 +1,19 @@
 # storage_manager.py
-"""SD card lifecycle and cached storage status for the T-Deck."""
+"""SD card on the T-Deck Pro's shared SPI(1) bus.
 
-import errno
+No machine.SDCard: the card is driven by micropython-lib's sdcard.py over the
+SAME SPI object the e-ink panel and LoRa radio use. Every block read/write
+takes the bus at SD settings and hands it back at the LoRa clock afterwards.
+"""
+
 import os
+import sys
+
+VERSION = "sd-shared-1"      # printed at boot: proves this file is the one running
 
 _SD_MOUNT_POINT = "/sd"
+_SD_CS_PIN = 48
+_SD_BAUD = 4_000_000         # drop to 1_000_000 if reads are flaky
 
 # Public status values. Keep these compatible with the navbar icons.
 SD_NONE = 0
@@ -12,11 +21,60 @@ SD_MOUNTED = 1
 SD_ERROR = 2
 
 
+class _PinnedSPI:
+    """sdcard.py calls spi.init(baudrate=...) with no pins, which can drop the
+    pin config on ESP32. Re-add the pins on every init, ignore any positional
+    MASTER argument, and expose only the methods sdcard.py uses."""
+
+    def __init__(self, spi, pins):
+        self._spi = spi
+        self._pins = pins
+        self.read = spi.read
+        self.readinto = spi.readinto
+        self.write = spi.write
+        self.write_readinto = spi.write_readinto
+
+    def init(self, *args, **kwargs):
+        kwargs.update(self._pins)
+        self._spi.init(**kwargs)
+
+
+class _SharedBusCard:
+    """Block device wrapper: takes the shared bus for each operation."""
+
+    def __init__(self, card, acquire, release):
+        self._c = card
+        self._a = acquire
+        self._r = release
+
+    def readblocks(self, n, buf):
+        self._a()
+        try:
+            return self._c.readblocks(n, buf)
+        finally:
+            self._r()
+
+    def writeblocks(self, n, buf):
+        self._a()
+        try:
+            return self._c.writeblocks(n, buf)
+        finally:
+            self._r()
+
+    def ioctl(self, op, arg):
+        self._a()
+        try:
+            return self._c.ioctl(op, arg)
+        finally:
+            self._r()
+
+
 class StorageManager:
 
     def __init__(self):
-        self._sd = None
+        self._card = None
         self._initialised = False
+        self._raw_ok = False
 
         self.mount_state = SD_NONE
         self.free_mb = None
@@ -24,132 +82,136 @@ class StorageManager:
 
         self.last_error = None
 
-    def initialise(self, force=False):
-        """Initialise and mount the SD card.
+    # --- raw block access (kept for compatibility) ---
 
-        Safe to call more than once. Does not perform work if already
-        successfully mounted, unless explicitly forced.
-        """
-        if self.mount_state == SD_MOUNTED and not force:
-            return self.get_status()
+    def read_blocks(self, block_num, buf):
+        if self._card is None:
+            return False
+        return self._card.readblocks(block_num, buf)
+
+    def write_blocks(self, block_num, buf):
+        if self._card is None or self.mount_state == SD_ERROR:
+            return False
+        return self._card.writeblocks(block_num, buf)
+
+    # --- lifecycle ---
+
+    def initialise(self, board_mod=None, force=False):
+        """Mount the card on the shared SPI bus. Call AFTER `import board`
+        and BEFORE the LoRa interface starts. Pass the board module."""
+        print("[STORAGE] storage_manager", VERSION)
 
         if self._initialised and not force:
             return self.get_status()
 
-        self._initialised = True
+        self.mount_state = SD_NONE
         self.last_error = None
         self.free_mb = None
         self.total_mb = None
+        self._raw_ok = False
+        
+        if board_mod is None:
+            print("[STORAGE] called without board; importing it")
+            import board as board_mod
+        
+        spi = getattr(board_mod, "spi", None)
+        pins = getattr(board_mod, "SPI_PINS", None)
+        if getattr(board_mod, "BOARD", None) != "tdeck_pro" or spi is None or pins is None:
+            print("[STORAGE] no shared-SPI SD support on this board")
+            self._initialised = True
+            return self.get_status()
+
+        def acquire():
+            # Display CS high + known state first, then SD settings.
+            board_mod.spi_acquire_lora()
+            spi.init(baudrate=_SD_BAUD, **pins)
+
+        def release():
+            board_mod.spi_acquire_lora()    # LoRa clock, display CS high
 
         try:
-            import machine
             import vfs
+            import sdcard
+            from machine import Pin
 
-            self._sd = machine.SDCard(
-                slot=2,
-                sck=machine.Pin(36),
-                mosi=machine.Pin(33),
-                miso=machine.Pin(47),
-                cs=machine.Pin(48),
-            )
+            cs = Pin(_SD_CS_PIN, Pin.OUT, value=1)
 
-            vfs.mount(self._sd, _SD_MOUNT_POINT)
+            try:
+                vfs.umount(_SD_MOUNT_POINT)
+            except OSError:
+                pass
 
+            import time
+            raw = None
+            for attempt in range(4):
+                acquire()
+                try:
+                    raw = sdcard.SDCard(_PinnedSPI(spi, pins), cs, baudrate=_SD_BAUD)
+                    break
+                except OSError as e:
+                    print("[STORAGE] init attempt", attempt + 1, "failed:", e)
+                    if attempt == 3:
+                        raise
+                    time.sleep_ms(300)
+                finally:
+                    release()
+
+            self._card = _SharedBusCard(raw, acquire, release)
+
+            # Sanity read of block 0 (a FAT boot sector is never all zero)
+            buf = bytearray(512)
+            self._card.readblocks(0, buf)
+            self._raw_ok = any(buf)
+            if not self._raw_ok:
+                print("[STORAGE] Warning: LBA 0 is all zeros")
+
+            vfs.mount(vfs.VfsFat(self._card), _SD_MOUNT_POINT)
             self.mount_state = SD_MOUNTED
-
-            print("[STORAGE] SD card mounted")
-
-        except OSError as err:
-            ebusy = getattr(errno, "EBUSY", 16)
-
-            if err.errno == ebusy:
-                if self._has_mounted_fs():
-                    self.mount_state = SD_MOUNTED
-                    print("[STORAGE] Existing SD mount detected")
-                else:
-                    self.mount_state = SD_NONE
-                    self._initialised = False
-                    self.last_error = err
-                    print("[STORAGE] SD mount busy, but /sd is inaccessible")
-                    return self.get_status()
-            else:
-                self.mount_state = SD_ERROR
-                self.last_error = err
+            self.refresh_status()
+            print("[STORAGE] SD mounted:", self.total_mb, "MB total,", self.free_mb, "MB free")
 
         except Exception as err:
             self.mount_state = SD_ERROR
             self.last_error = err
+            print("[STORAGE] Mount failed:", repr(err))
+            sys.print_exception(err)
 
-        if self.last_error != None:
-            print("[STORAGE] Mount failed:", repr(self.last_error))
-            return self.get_status()
+        finally:
+            try:
+                release()
+            except Exception:
+                pass
+            self._initialised = True
 
-        self.refresh_status()
         return self.get_status()
 
-    def _has_mounted_fs(self):
-        """Check whether /sd is already mounted and accessible."""
-        try:
-            os.listdir(_SD_MOUNT_POINT)
-            os.statvfs(_SD_MOUNT_POINT)
-            return True
-
-        except OSError:
-            return False
-
-        except Exception as err:
-            print("[STORAGE] Existing mount check failed:", repr(err))
-            return False
-
     def refresh_status(self):
-        """Refresh cached capacity information.
-
-        This is the only method, besides initialise(), that accesses
-        the filesystem. Never call it from a UI rendering method.
-        """
+        """Refresh cached capacity. Touches the card; never call from a UI draw."""
         if self.mount_state != SD_MOUNTED:
             return self.get_status()
-
         try:
             st = os.statvfs(_SD_MOUNT_POINT)
-
-            # MicroPython statvfs:
-            # (bsize, frsize, blocks, bfree, bavail, ...)
-            bsize = st[0] if len(st) > 0 and st[0] else (
-                st[1] if len(st) > 1 and st[1] else 0
-            )
-
-            total_blocks = st[2] if len(st) > 2 else 0
-
-            free_blocks = (
-                st[4] if len(st) > 4 else
-                st[3] if len(st) > 3 else 0
-            )
-
-            self.total_mb = (total_blocks * bsize) // (1024 * 1024)
-            self.free_mb = (free_blocks * bsize) // (1024 * 1024)
-
+            bsize = st[0] if st[0] else st[1]
+            self.total_mb = (st[2] * bsize) // (1024 * 1024)
+            self.free_mb = (st[4] * bsize) // (1024 * 1024)
             self.last_error = None
-
         except Exception as err:
             print("[STORAGE] Capacity refresh failed:", repr(err))
-
             self.mount_state = SD_ERROR
             self.free_mb = None
             self.total_mb = None
             self.last_error = err
-
         return self.get_status()
 
     def get_status(self):
-        """Return cached (mount_state, free_mb). No hardware or filesystem I/O."""
+        """Cached (mount_state, free_mb). No I/O."""
         return self.mount_state, self.free_mb
 
     def get_details(self):
-        """Return cached storage details."""
         return {
             "state": self.mount_state,
             "mounted": self.mount_state == SD_MOUNTED,
+            "raw_ok": self._raw_ok,
             "free_mb": self.free_mb,
             "total_mb": self.total_mb,
             "last_error": self.last_error,

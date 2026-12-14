@@ -110,6 +110,12 @@ def power_up():
     if BOARD_1V8_EN is not None:        # V1.1/MAX have no 1.8 V gate (tdeck_pro_rev)
         Pin(BOARD_1V8_EN, Pin.OUT).value(1)
     Pin(LORA_EN, Pin.OUT).value(1)
+    # SD card CS shares MISO with the radio and panel: keep it deselected
+    # from the very start so a floating line cannot corrupt their traffic.
+    Pin(48, Pin.OUT, value=1)
+    # Radio CS (GPIO 3 on the Pro) shares MISO with the SD card. Hold it
+    # deselected from the start so it cannot drive the line at cold boot.
+    Pin(getattr(config, "LORA_CS", 3), Pin.OUT, value=1)
     # The GPS receiver's LDO enable idles HIGH on a V1.1 (bench 2026-10-09:
     # GPIO 39 read 1 and the MIA-M10Q was streaming NMEA with nothing driving
     # it; the V1.0 sheet shows a pull-down). Nothing here reads the GPS, so

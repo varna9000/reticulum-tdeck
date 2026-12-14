@@ -60,6 +60,7 @@ MONO_DISPLAY = _impl.MONO_DISPLAY
 
 # Shared SPI bus, and the arbitration that lets the display and the radio take
 # turns on it. Both boards share one pin set and switch only the clock rate.
+SPI_PINS = getattr(_impl, "_SPI_PINS", None)
 spi = _impl.spi
 spi_acquire_display = _impl.spi_acquire_display
 spi_release_display = _impl.spi_release_display

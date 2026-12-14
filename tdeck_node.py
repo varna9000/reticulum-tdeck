@@ -124,6 +124,11 @@ for _v in ('_w', '_h', '_stride', '_r', '_n', '_logo_x', '_logo_y', '_txt', '_tx
 del _v
 gc.collect()
 
+# --- SD card (shared SPI bus; needs board up, must precede LoRa) ---
+from storage_manager import StorageManager
+storage = StorageManager()
+storage.initialise(board)
+
 # --- Init sound ---
 # A Sound instance is always constructed: it is inert until init() and the rest
 # of this file calls play_rx()/play_tx() unconditionally, which are no-ops while
@@ -196,9 +201,6 @@ gc.collect()
 
 # --- Init GUI ---
 from ui import UI, TAB_MSG
-from storage_manager import StorageManager
-storage = StorageManager()
-storage.initialise()
 
 # trackball=board.HAS_TRACKBALL is load-bearing, not cosmetic: ui.py's trackball
 # block claims GPIO 0/1/2/3/15, and on the T-Deck Pro GPIO 3 is the SX1262 chip
