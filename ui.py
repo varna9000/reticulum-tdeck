@@ -525,17 +525,6 @@ _STAR = _icon(("....#....", "....#....", "...###...", "#########", ".#######.",
 _ANTENNA = _icon((".#.......#.", "#..#...#..#", "#.#..#..#.#", "#.#.###.#.#",
                   "#..#.#.#..#", ".#...#...#.", ".....#.....", "....###....",
                   "...#.#.#...", "..#..#..#.."))
-_SD_EMPTY = _icon((
-    "####...",
-    "#...#..",
-    "#....#.",
-    "#.....#",
-    "#.....#",
-    "#.....#",
-    "#.....#",
-    "#.....#",
-    "#######",
-))
 _SD_FULL = _icon((
     "####...",
     "#####..",
@@ -545,17 +534,6 @@ _SD_FULL = _icon((
     "#######",
     "#######",
     "#######",
-    "#######",
-))
-_SD_ERROR = _icon((
-    "####...",
-    "#...#..",
-    "#..##..",
-    "#..##.#",
-    "#..##.#",
-    "#..##.#",
-    "#.....#",
-    "#..##.#",
     "#######",
 ))
 # The header band's backbone glyphs: the WiFi fan (the link is up), and the
@@ -6244,7 +6222,21 @@ class UI:
             # the message is stored and shows when recording ends.
             self.dirty = True
         return mid
-
+    
+    def hydrate_chat(self, key, msgs):
+        """Load saved history for a peer from the SD card. msgs is
+        [(is_mine, text, ts, status), ...], oldest first. Counts no unread
+        and fires no callbacks. Saved lines go before anything already in
+        the chat, trimmed to MAX_HISTORY."""
+        rows = []
+        for m in msgs[-MAX_HISTORY:]:
+            rows.append((m[0], m[1], m[2], m[3], False, False, self._next_mid))
+            self._next_mid += 1
+        self.chat_history[key] = (rows + self.chat_history.get(key, []))[-MAX_HISTORY:]
+        if self._chat_lines_peer == key:
+            self._chat_lines_cache = None
+        self.dirty = True
+        
     def update_message_status(self, dest_hash, mid, status):
         """Update delivery status of a message, located by id: a long-running
         send outlives its row's position, and may outlive the row itself."""

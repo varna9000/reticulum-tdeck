@@ -366,7 +366,7 @@ def draw_navbar(ui):
         ax = fx
 
     left_end = 4 * _u.CHAR_W + 5 * SW
-    sd_icon = _u._SD_FULL if sd_status == 1 else _u._SD_EMPTY if sd_status == 0 else _u._SD_ERROR
+    sd_icon = _u._SD_FULL if sd_status == 1 else ""
     sd_label = sd_txt if sd_status == 1 else ""
     sd_w = sd_icon[0] + (2 + len(sd_label) * SW if sd_label else 0)
     sx = ax - 6 - sd_w
