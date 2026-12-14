@@ -171,10 +171,15 @@ class StorageManager:
             print("[STORAGE] SD mounted:", self.total_mb, "MB total,", self.free_mb, "MB free")
 
         except Exception as err:
-            self.mount_state = SD_ERROR
             self.last_error = err
-            print("[STORAGE] Mount failed:", repr(err))
-            sys.print_exception(err)
+            if "no SD card" in str(err):
+                # Nothing in the slot: not a fault, so show the empty-card icon
+                self.mount_state = SD_NONE
+                print("[STORAGE] no SD card inserted")
+            else:
+                self.mount_state = SD_ERROR
+                print("[STORAGE] Mount failed:", repr(err))
+                sys.print_exception(err)
 
         finally:
             try:
