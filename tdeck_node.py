@@ -465,7 +465,20 @@ def _parse_attachments(fields):
 
     return image_data, audio_data, audio_codec_mode, markers
 
-
+def _save_message(peer_key, mine, text):
+    """Append one message to the SD card, if one is mounted. One file per
+    peer, named by the first 8 hex chars of its key (safe for 8.3 FAT names);
+    the full key is inside each record, so a prefix collision is harmless."""
+    try:
+        import json
+        storage.append_line(
+            peer_key.hex()[:8] + ".log",
+            json.dumps({"p": peer_key.hex(), "t": time.time(),
+                        "m": 1 if mine else 0, "x": text}))
+    except Exception as e:
+        if DEBUG >= 1:
+            print("[SD] save error:", e)
+            
 def on_message(message):
     """Incoming LXMF message handler."""
     try:
@@ -533,6 +546,10 @@ def _on_message_inner(message):
     # Add to chat under the GUI peer key
     gui.add_chat_message(peer_key, False, content, image=image_data,
                          audio=audio_data, audio_mode=audio_codec_mode)
+    
+	# Persist the message to storage
+    _save_message(peer_key, False, content)
+    
     if DEBUG >= 1:
         print("[RX] chat ok")
 

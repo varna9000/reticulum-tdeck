@@ -216,3 +216,28 @@ class StorageManager:
             "total_mb": self.total_mb,
             "last_error": self.last_error,
         }
+
+    def append_line(self, filename, line):
+        """Append one line to /sd/chat/<filename>. Synchronous (no awaits), so
+        the shared bus is never left in SD mode while the radio needs it.
+        Returns True if written. Never raises: a bad card must not break
+        message receive."""
+        if self.mount_state != SD_MOUNTED:
+            return False
+        try:
+            d = _SD_MOUNT_POINT + "/chat"
+            try:
+                os.mkdir(d)
+            except OSError:
+                pass                        # already exists
+            with open(d + "/" + filename, "a") as f:
+                f.write(line + "\n")
+            self._write_fails = 0
+            return True
+        except Exception as err:
+            self._write_fails = getattr(self, "_write_fails", 0) + 1
+            self.last_error = err
+            print("[STORAGE] write failed:", repr(err))
+            if self._write_fails >= 3:      # card pulled or dead: stop trying
+                self.mount_state = SD_ERROR
+            return False
