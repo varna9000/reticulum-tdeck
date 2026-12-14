@@ -216,28 +216,49 @@ class StorageManager:
             "total_mb": self.total_mb,
             "last_error": self.last_error,
         }
-
+    
     def append_line(self, filename, line):
-        """Append one line to /sd/chat/<filename>. Synchronous (no awaits), so
-        the shared bus is never left in SD mode while the radio needs it.
-        Returns True if written. Never raises: a bad card must not break
-        message receive."""
+        """Append one line to /sd/chat/<filename>. Returns the byte offset
+        where the line starts, or None on failure. Synchronous, never raises."""
         if self.mount_state != SD_MOUNTED:
-            return False
+            return None
         try:
             d = _SD_MOUNT_POINT + "/chat"
             try:
                 os.mkdir(d)
             except OSError:
                 pass                        # already exists
-            with open(d + "/" + filename, "a") as f:
+            path = d + "/" + filename
+            try:
+                start = os.stat(path)[6]
+            except OSError:
+                start = 0
+            with open(path, "a") as f:
                 f.write(line + "\n")
+            self._write_fails = 0
+            return start
+        except Exception as err:
+            return self._write_failed(err)
+
+    def update_in_place(self, filename, offset, data):
+        """Overwrite len(data) bytes at offset in /sd/chat/<filename>.
+        The length never changes, so the rest of the file is untouched."""
+        if self.mount_state != SD_MOUNTED:
+            return False
+        try:
+            with open(_SD_MOUNT_POINT + "/chat/" + filename, "r+b") as f:
+                f.seek(offset)
+                f.write(data)
             self._write_fails = 0
             return True
         except Exception as err:
-            self._write_fails = getattr(self, "_write_fails", 0) + 1
-            self.last_error = err
-            print("[STORAGE] write failed:", repr(err))
-            if self._write_fails >= 3:      # card pulled or dead: stop trying
-                self.mount_state = SD_ERROR
+            self._write_failed(err)
             return False
+
+    def _write_failed(self, err):
+        self._write_fails = getattr(self, "_write_fails", 0) + 1
+        self.last_error = err
+        print("[STORAGE] write failed:", repr(err))
+        if self._write_fails >= 3:          # card pulled or dead: stop trying
+            self.mount_state = SD_ERROR
+        return None

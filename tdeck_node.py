@@ -465,19 +465,61 @@ def _parse_attachments(fields):
 
     return image_data, audio_data, audio_codec_mode, markers
 
-def _save_message(peer_key, mine, text):
-    """Append one message to the SD card, if one is mounted. One file per
-    peer, named by the first 8 hex chars of its key (safe for 8.3 FAT names);
-    the full key is inside each record, so a prefix collision is harmless."""
+_STATUS_NAMES = {1: "sending", 5: "sent", 2: "delivered", 3: "failed"}
+_STATUS_W = 11          # "delivered" + closing quote + comma
+_sd_rows = {}           # (peer_key, msg_id) -> (filename, offset of its status)
+
+
+def _status_region(name):
+    s = name + '",'
+    return s + " " * (_STATUS_W - len(s))
+
+
+def _stamp():
+    """UTC timestamp, or a note when the clock has not been set yet."""
+    t = time.localtime()
+    if t[0] >= 2024:
+        return "%04d-%02d-%02d %02d:%02d:%02dZ" % t[:6]
+    return "clock not set (%ds after boot)" % (time.ticks_ms() // 1000)
+
+
+def _save_message(peer_key, mine, text, mid=None):
+    """Append one human-readable line to the peer's log on the SD card."""
     try:
         import json
-        storage.append_line(
-            peer_key.hex()[:8] + ".log",
-            json.dumps({"p": peer_key.hex(), "t": time.time(),
-                        "m": 1 if mine else 0, "x": text}))
+        status = "sending" if mine else "received"
+        head = ('{"time": ' + json.dumps(_stamp())
+                + ', "direction": "' + ("sent" if mine else "received")
+                + '", "status": "')
+        peer = gui.peers.get(peer_key)
+        line = (head + _status_region(status)
+                + ' "peer_id": "' + peer_key.hex() + '"'
+                + ', "peer_name": ' + json.dumps((peer.get("name") if peer else None) or "unknown")
+                + ', "text": ' + json.dumps(text) + '}')
+        fname = peer_key.hex()[:8] + ".log"
+        start = storage.append_line(fname, line)
+        if mine and mid is not None and start is not None:
+            if len(_sd_rows) >= 50:                  # bound the table
+                _sd_rows.pop(next(iter(_sd_rows)))
+            _sd_rows[(peer_key, mid)] = (fname, start + len(head))
     except Exception as e:
         if DEBUG >= 1:
             print("[SD] save error:", e)
+
+
+def _sd_update_status(peer_key, mid, st):
+    """Rewrite one sent message's status field on the SD card, in place."""
+    name = _STATUS_NAMES.get(st)
+    row = _sd_rows.get((peer_key, mid))
+    if name is None or row is None:
+        return
+    try:
+        storage.update_in_place(row[0], row[1], _status_region(name).encode())
+        if st in (2, 3):                             # final states
+            _sd_rows.pop((peer_key, mid), None)
+    except Exception as e:
+        if DEBUG >= 1:
+            print("[SD] status error:", e)
             
 def on_message(message):
     """Incoming LXMF message handler."""
@@ -701,6 +743,8 @@ router.register_progress_callback(on_progress)
 def gui_send(dest_hash, text, msg_id=None):
     """Called by GUI when user sends a message."""
     import uasyncio as asyncio
+    # save sent message to SD card
+    _save_message(dest_hash, True, text, mid=msg_id)
     asyncio.create_task(_async_send(dest_hash, text, msg_id))
 
 
@@ -719,6 +763,7 @@ def _status_callbacks(dest_hash, msg_id, what="TX"):
     def _set(st):
         gui.update_message_status(dest_hash, msg_id, st)
         gui.dirty = True
+        _sd_update_status(dest_hash, msg_id, st)
 
     def sent(msg):
         _set(5)
@@ -2198,6 +2243,8 @@ async def _encode_and_send_voice(dest_hash, pcm_bytes):
         # green marker, and replayable to check what actually went out.
         msg_id = gui.add_chat_message(dest_hash, True, "[voice " + str(dur) + "s]",
                                        status=1, audio=c2_data, audio_mode=0)
+        # only saving that there was a voice message, not the voice contents itself
+        _save_message(dest_hash, True, "[voice " + str(dur) + "s]")
         _submit(dest_hash, msg_id, "[voice]", fields=fields,
                 method=LXMessage.DIRECT, what="Audio")
     except Exception as e:
